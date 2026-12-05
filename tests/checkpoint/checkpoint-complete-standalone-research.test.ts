@@ -22,7 +22,7 @@
 // the host-settings GateGuard probe are mocked. Real fixture over mock: the
 // .planning/ dir, the workflows.json store and the result artifact are all real.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Command } from 'commander'
@@ -111,8 +111,9 @@ let prevCwd: string
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(completePhase).mockResolvedValue(undefined)
-  stateRoot = mkdtempSync(join(tmpdir(), 'harnessed-p91-state-'))
-  projectDir = mkdtempSync(join(tmpdir(), 'harnessed-p91-proj-'))
+  stateRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'harnessed-p91-state-')))
+  // Match the physical cwd used by repoKey() when tmpdir() has an alias.
+  projectDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'harnessed-p91-proj-')))
   for (const k of HOST_ENV) vi.stubEnv(k, undefined)
   vi.stubEnv('HARNESSED_ROOT_OVERRIDE', stateRoot)
   prevCwd = process.cwd()
