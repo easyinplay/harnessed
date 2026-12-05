@@ -68,4 +68,6 @@ freestyle 会旁路引擎(无 ledger、无 evidence guard)。harnessed 给你 sp
 4. 当 `result_file` 携带完成标记时:Bash `harnessed checkpoint complete research --result-file <result_file> --wait 60 --summary "<one-line>"`。fail-CLOSED —— 除非声明的 `artifacts_expected` 文件全部存在、TDD boundary 通过(证据非空 / 红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 `<promise>COMPLETE</promise>`(或结构化 COMPLETE 状态),否则拦下。`--wait 60` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。`--result <text>` 是内联变体;`--result-file` 优先且在 Windows 上引号安全。`result-wait-timeout` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;`--force` 记录可审计的覆盖(`evidence_status=overridden`),不是静默放行。
 5. 若 complete 闸门拦下:Bash `harnessed checkpoint fail research --failing-tests <n>` 记录本次尝试。命中停机条件时会打印 `BUDGET-EXHAUSTED` / `NO-PROGRESS` / `BREAK-LOOP`。**仅当**三者都未触发时才允许重 spawn;任一触发即 STOP —— 重新收敛子任务范围、修掉阻塞点,或上报用户。
 
-<!-- harnessed-generated:v4.13.0 -->
+6. 持久化 —— `result_file` **就是**调研报告:sub 把完整发现写进该文件,你从该文件读回。**不要**围绕独立调研创建 planning-with-files 三件套(`task_plan.md` / `progress.md` / `findings.md`)或 GSD 骨架(`.planning/STATE.md` / `ROADMAP.md` / `REQUIREMENTS.md`),也不要调用 `planning-with-files` 或其任何本地化变体(如 `planning-with-files-de`):canonical skill 属于「调用方明确要求规划文档持久化」的受管 phase workflow,本地化变体永远不是它的替代品。若你明确把报告导向现有 phase 目录或专用报告路径,`result_file` 仍须携带链接 + 一段摘要 + 完成标记。
+
+<!-- harnessed-generated:v4.13.1 -->

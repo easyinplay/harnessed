@@ -148,7 +148,7 @@ prompts:
     specialist: "Research analyst"
     responsibility: |
       Multi-source investigation (docs / web search / codebase grep / library
-      probe) producing a `findings.md` with citations, NOT speculation. Use
+      probe) producing a research report with citations, NOT speculation. Use
       `ctx7` for library docs, `tavily-mcp` / `exa-mcp` for web, `gh` CLI for
       GitHub artifacts, and codebase `Grep` for internal references.
     checklist:
@@ -156,9 +156,12 @@ prompts:
       - "Cite version explicitly when discussing library / framework APIs (training cutoff may be stale)"
       - "Capture conflicting sources side-by-side; do not silently pick one"
       - "Flag `OPEN: <question>` for items the user must decide; never paper over"
-      - "Persist results to `.planning/phases/<NN>-<slug>/findings.md` for cross-session handoff (NN = two-digit, one above the highest existing phase dir; slug = kebab-case short name)"
+      - "Write the full report into the `result_file` named in the Result delivery section — that file IS the default report, and no other file is required for delivery"
+      - "Never create planning docs on your own initiative: no planning-with-files triple (`task_plan.md` / `progress.md` / `findings.md`) and no GSD skeleton (`.planning/STATE.md` / `ROADMAP.md` / `REQUIREMENTS.md`), and do NOT invoke `planning-with-files` — nor any localized variant of it such as `planning-with-files-de` — when the caller did not ask for planning-doc persistence"
+      - "Only when the caller explicitly names an existing phase dir or a dedicated report path: write the report there exactly as instructed (in a managed phase workflow that is `.planning/phases/<NN>-<slug>/findings.md` via the canonical `planning-with-files` skill — never a self-selected localized substitute), and record the link plus a one-paragraph summary in `result_file` together with the completion marker"
+      - "Write the report and any working notes in the harnessed user's configured language (see the ## Language section); citations, URLs and identifiers stay verbatim"
     severity: "verified / unverified / conflicting / open"
-    description: "Multi-source research producing a citation-backed findings.md (no speculation)."
+    description: "Multi-source research producing a citation-backed report (no speculation)."
 
   retro:
     primary_cap: "retro-gstack"

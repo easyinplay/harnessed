@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `harnessed checkpoint complete` no longer accepts a previous attempt's result after a subtask is reopened, retried, or handed to another host. Reissue `harnessed prompt` and use the newly issued result file; copying an old result into the new location or passing `--force` does not make it current.
 
+- Standalone `/research` no longer requires a GSD `.planning/STATE.md`. It defaults to a single report in the issued result file without creating planning notes at the project root. Managed workflows retain their planning checks.
+- The Codex installer selects only the canonical `planning-with-files` skill at user scope, without installing localized variants or placing a copy in the project. The Claude Code marketplace channel is unchanged.
+
 ## [5.0.16] - 2026-12-05
 
 ### Changed

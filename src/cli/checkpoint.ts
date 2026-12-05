@@ -569,6 +569,17 @@ export async function runCheckpointComplete(
   const result = await checkArtifacts(sub, getAssetsRoot())
   const { checkPlanningSync } = await import('../checkpoint/evidence.js')
   const syncResult = await checkPlanningSync(process.cwd(), null)
+  // Phase 91 — standalone-research exemption (release blocker). The planning-sync
+  // gate enforces the GSD doc-sync discipline on MANAGED work. A research
+  // completion with no harnessed workflow state at all (before === null) is
+  // unattributed — there is no GSD run for it to sync — so a `.planning/`
+  // presence (often created by the research sub itself under the old checklist
+  // wording, or by an unrelated planning-with-files triple) must not block it.
+  // Anything attributed keeps the original fail-closed check: research seeded
+  // in a ledger as a sub, research started as its own master, or any other live
+  // workflow owning this session. Narrow by contract — the sub must be exactly
+  // 'research'; no global relaxation, and no empty STATE.md is ever created.
+  const syncMissing = sub === 'research' && before === null ? [] : syncResult.missing
 
   // ── T2.7 D-4 — BOUNDARY for the tdd-evidence.md done-criterion. Existence alone is
   // gameable (empty file / boilerplate / a plausible red→green record written while
@@ -620,7 +631,7 @@ export async function runCheckpointComplete(
   const waitBlocks = waitTimeoutMessage !== undefined ? [waitTimeoutMessage] : []
   const allMissing = [
     ...result.missing,
-    ...syncResult.missing,
+    ...syncMissing,
     ...boundaryBlocks,
     ...claimBlocks,
     ...waitBlocks,

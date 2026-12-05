@@ -919,3 +919,129 @@ describe('installNpxSkillInstaller — --agent injection (v4.14.0)', () => {
     }
   })
 })
+
+// Phase 91 — the narrowed planning-with-files codex cmd
+// (`--skill planning-with-files --global --copy`) must satisfy every approved
+// install constraint on the codex host path: `--copy` preflight, ownership-guard
+// target proof (single explicit selection + declared installs_skills), per-platform
+// `--agent codex` injection, and active-target materialization verify. Mocks only —
+// the real npx install never runs here.
+describe('installNpxSkillInstaller — planning-with-files narrowed codex cmd (Phase 91)', () => {
+  const userHome = '/tmp/fake-home'
+  const NARROWED_CMD =
+    'npx --yes skills@latest add OthmanAdi/planning-with-files --skill planning-with-files --global --copy -y'
+
+  function missing(): NodeJS.ErrnoException {
+    return Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+  }
+
+  function planningContext(): InstallContext {
+    const context = ctx({ updateInstalled: false, quiet: true }, (manifest) => {
+      // Neutral fixture name, NOT the real 'planning-with-files': verifySkillRuntime
+      // keys on that exact name and probes real helper payloads (scripts/templates)
+      // through unmocked fs + python execFile — unreachable in this fully mocked
+      // harness, and already covered by tests/integration/installed-helper-contracts.
+      // The installer constraints under test here (--copy preflight, ownership
+      // guard, --agent injection, materialization verify) depend on the CMD, not
+      // the metadata name.
+      manifest.metadata.name = 'pwf-codex-fixture'
+      ;(manifest.spec.install as { cmd: string }).cmd = NARROWED_CMD
+      setInstalledSkills(manifest, ['planning-with-files'])
+    })
+    context.hostContext = createHostInstallContext(codexDescriptor(userHome), {
+      os: process.platform,
+      userHome,
+      nativeHome: join(userHome, '.codex'),
+    })
+    return context
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', '')
+    spawnMock.mockReset()
+    accessMock.mockReset()
+    vi.mocked(lstat).mockReset()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('fresh install materializes the active target with --global --copy and one injected --agent codex', async () => {
+    const activeSkill = join(userHome, '.agents', 'skills', 'planning-with-files', 'SKILL.md')
+    let materialized = false
+    vi.mocked(lstat).mockRejectedValue(missing())
+    accessMock.mockImplementation(async (path) => {
+      if (materialized && path === activeSkill) return
+      throw missing()
+    })
+    spawnMock.mockImplementation((_command, args) => {
+      if (args?.join(' ').includes('skills@latest add')) materialized = true
+      return makeChild({ exitCode: 0 }) as unknown as ReturnType<typeof spawn>
+    })
+
+    const s = silence()
+    let result: Awaited<ReturnType<typeof installNpxSkillInstaller>>
+    try {
+      result = await installNpxSkillInstaller(planningContext())
+    } finally {
+      s.restore()
+    }
+
+    expect(result).toMatchObject({ ok: true })
+    expect(result).not.toHaveProperty('alreadyInstalled')
+    expect(materialized).toBe(true)
+    const installArgs = (spawnMock.mock.calls[0]?.[1] ?? []).join(' ')
+    expect(installArgs).toContain('--skill planning-with-files')
+    expect(installArgs).toContain('--global')
+    expect(installArgs).toContain('--copy')
+    expect(installArgs).toContain('--agent codex')
+    expect(installArgs.match(/--agent/g)?.length).toBe(1)
+  })
+
+  it('passes the ownership guard instead of refusing as unproven (single explicit selection)', async () => {
+    vi.mocked(lstat).mockRejectedValue(missing())
+    accessMock.mockRejectedValue(missing())
+    spawnMock.mockImplementation((_command, args) => {
+      if (args?.join(' ').includes('skills@latest add')) {
+        // skill never materializes — but preflight/ownership must not be the failure
+      }
+      return makeChild({ exitCode: 0 }) as unknown as ReturnType<typeof spawn>
+    })
+
+    const s = silence()
+    let result: Awaited<ReturnType<typeof installNpxSkillInstaller>>
+    try {
+      result = await installNpxSkillInstaller(planningContext())
+    } finally {
+      s.restore()
+    }
+
+    // verify-failed (nothing on disk) proves the guard let the install through;
+    // update-unsupported would mean the narrowed cmd failed the ownership proof.
+    expect(result).toMatchObject({ ok: false, phase: 'verify' })
+    if ('error' in result && result.error) {
+      expect(result.error.keyword).toBe('verify-failed')
+      expect(result.error.keyword).not.toBe('update-unsupported')
+    }
+    expect(spawnMock).toHaveBeenCalled()
+  })
+
+  it('dryRun preview stays on the preview path without spawning', async () => {
+    vi.mocked(lstat).mockRejectedValue(missing())
+    accessMock.mockRejectedValue(missing())
+    const context = planningContext()
+    context.opts.dryRun = true
+
+    const s = silence()
+    let result: Awaited<ReturnType<typeof installNpxSkillInstaller>>
+    try {
+      result = await installNpxSkillInstaller(context)
+    } finally {
+      s.restore()
+    }
+
+    expect(result).toEqual({ aborted: true, reason: 'user-cancel' })
+    expect(spawnMock).not.toHaveBeenCalled()
+  })
+})

@@ -79,7 +79,7 @@ Sister `workflows/capabilities.yaml`：
 
 **若丢失上下文(compaction / resume):** 先跑 `harnessed status --recover` —— 它读 ledger 并打印「你在这里,下一步是什么」,让你从第一个 `pending` sub 续跑而非重启。若 ledger 为空,重跑 step 2-3。
 
-<!-- harnessed-generated:v4.13.0 -->
+<!-- harnessed-generated:v4.13.1 -->
 
 ## 参考文档
 

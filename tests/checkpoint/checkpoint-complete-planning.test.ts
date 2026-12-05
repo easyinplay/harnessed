@@ -173,3 +173,63 @@ describe('checkpoint complete — .planning/ sync sentinel (Phase 12)', () => {
     expect(stdout).toContain('overridden')
   })
 })
+
+// Phase 91 — standalone-research exemption, wiring level. `readCurrentWorkflow`
+// is fully mocked here, so `before` is controlled directly: null = no harnessed
+// workflow state at all (truly standalone); a workflow object = the session is
+// managed. The end-to-end regression (real fs + real state layer) lives in
+// tests/checkpoint/checkpoint-complete-standalone-research.test.ts.
+describe('checkpoint complete — standalone research exemption wiring (Phase 91)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(completePhase).mockResolvedValue(undefined)
+    vi.mocked(checkArtifacts).mockResolvedValue({ status: 'none_declared', found: [], missing: [] })
+    vi.mocked(checkPlanningSync).mockResolvedValue({ status: 'verified', missing: [] })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('standalone research (before=null) — planning missing does NOT block', async () => {
+    // Default state mock already returns null (no workflow state at all).
+    vi.mocked(checkPlanningSync).mockResolvedValueOnce({
+      status: 'missing',
+      missing: ['.planning/STATE.md'],
+    })
+    const { code, stderr } = await runCli(['checkpoint', 'complete', 'research'])
+    expect(code).toBe(0)
+    expect(completePhase).toHaveBeenCalledTimes(1)
+    expect(stderr).not.toContain('BLOCKED')
+  })
+
+  it('managed session (before non-null) — planning missing still blocks research', async () => {
+    const { readCurrentWorkflow } = await import('../../src/checkpoint/state.js')
+    vi.mocked(readCurrentWorkflow).mockResolvedValueOnce({
+      schemaVersion: 'harnessed.current-workflow.v1',
+      phase: 'auto',
+      status: 'active',
+      last_checkpoint_path: '/fake/cp.json',
+      started_at: '2026-01-01T00:00:00.000Z',
+      sub_progress: [],
+    } as never)
+    vi.mocked(checkPlanningSync).mockResolvedValueOnce({
+      status: 'missing',
+      missing: ['.planning/STATE.md'],
+    })
+    const { code, stderr } = await runCli(['checkpoint', 'complete', 'research'])
+    expect(code).toBe(1)
+    expect(completePhase).not.toHaveBeenCalled()
+    expect(stderr).toContain('.planning/STATE.md')
+  })
+
+  it('standalone NON-research sub (before=null) — planning missing still blocks (no global relaxation)', async () => {
+    vi.mocked(checkPlanningSync).mockResolvedValueOnce({
+      status: 'missing',
+      missing: ['.planning/STATE.md'],
+    })
+    const { code, stderr } = await runCli(['checkpoint', 'complete', 'task-code'])
+    expect(code).toBe(1)
+    expect(completePhase).not.toHaveBeenCalled()
+    expect(stderr).toContain('.planning/STATE.md')
+  })
+})

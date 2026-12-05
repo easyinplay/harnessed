@@ -53,7 +53,12 @@ const DEPRECATED = new Set(['plan-feature', 'execute-task', 'verify-work'])
 // moved host-specific prose behind placeholders that restore the identical bytes,
 // so the marker's discriminating power has no reason to change.
 const OLD_MARKER = '<!-- harnessed-generated:v4.12.0 -->'
-const NEW_MARKER = '<!-- harnessed-generated:v4.13.0 -->'
+// v4.13.1 — Phase 91: research gains the single-default-persistence step
+// (result_file IS the report; no PWF triple / GSD skeleton / localized-variant
+// substitute for standalone runs). Content change → marker bump per the header
+// discipline; re-recorded goldens must show marker-only movement outside the
+// two research SKILL files.
+const NEW_MARKER = '<!-- harnessed-generated:v4.13.1 -->'
 
 // issue #2 — body-type sets MUST mirror generateCommands.ts so the inlined SKILL
 // invoke section carries the SAME deterministic engine sequence as the sibling
@@ -325,6 +330,20 @@ function orchestratorZh(name) {
 
 function executionEn(name) {
   const tail = name === 'research' ? DELIVERY_CONTRACT_EN : ''
+  // Phase 91 — research-only persistence contract (release blocker: a standalone
+  // `/research` session improvised a planning-with-files-de init-session triple at
+  // the project root and the sub wrote .planning/phases/.../findings.md, tripping
+  // the planning-sync gate). Step 6 pins the single default persistence for the
+  // MAIN SESSION: result_file is the report; no PWF triple, no GSD skeleton, no
+  // planning-with-files invocation — and never a localized variant of it — for a
+  // standalone run. Canonical PWF stays correct for managed phase workflows whose
+  // caller explicitly asks for planning-doc persistence.
+  const researchPersistenceEn = [
+    // Leading blank line: the step must not collide with step 5 in the join
+    // (the unconditional trailing '' before the marker closes the section).
+    '',
+    '6. Persistence — the `result_file` IS the research report: the sub writes its full findings there and you read them back from that file. Do NOT create a planning-with-files triple (`task_plan.md` / `progress.md` / `findings.md`) or a GSD skeleton (`.planning/STATE.md` / `ROADMAP.md` / `REQUIREMENTS.md`) around a standalone research run, and do not invoke `planning-with-files` or any localized variant of it (e.g. `planning-with-files-de`): the canonical skill belongs to managed phase workflows whose caller explicitly asks for planning-doc persistence, and a localized variant is never a substitute for it. If you explicitly direct the report into an existing phase dir or a dedicated report path, `result_file` still carries the link + one-paragraph summary + completion marker.',
+  ]
   return [
     '## How to invoke',
     '',
@@ -341,6 +360,7 @@ function executionEn(name) {
     '3. If the sub’s output contains `STATUS: NEEDS_CLARIFICATION` + a question list (read it from `result_file` — the chat message may never arrive): STOP, relay them verbatim via {{ host.ask_user }}, append the answers to the spec, then re-spawn the same sub.',
     `4. When \`result_file\` carries the completion marker: Bash \`harnessed checkpoint complete ${name} --result-file <result_file> --wait 60 --summary "<one-line>"\`. Fail-CLOSED — it blocks unless every declared \`artifacts_expected\` file exists, the TDD boundary passes (non-empty evidence / both the red and green sides present / the test file was not deleted), and the result file carries a verbatim \`<promise>COMPLETE</promise>\` (or a structured COMPLETE status). \`--wait 60\` bounds ONE call to 60 seconds — run the SAME command again when the sub needs longer, never an unbounded wait. \`--result <text>\` is the inline variant; \`--result-file\` wins and is quoting-safe on Windows. A \`result-wait-timeout\` exit means the sub has not signalled YET — repeat the same command; \`--force\` records an audited override (\`evidence_status=overridden\`) — it does not silently pass.`,
     `5. If the complete gate blocked: Bash \`harnessed checkpoint fail ${name} --failing-tests <n>\` to record the attempt. It prints \`BUDGET-EXHAUSTED\` / \`NO-PROGRESS\` / \`BREAK-LOOP\` once a stop condition is reached. Respawn ONLY while none of those three has fired; any one of them means STOP — re-scope the subtask, fix the blocker, or escalate to the user.`,
+    ...(name === 'research' ? researchPersistenceEn : []),
     '',
     NEW_MARKER,
   ].join('\n')
@@ -348,6 +368,11 @@ function executionEn(name) {
 
 function executionZh(name) {
   const tail = name === 'research' ? DELIVERY_CONTRACT_ZH : ''
+  // Phase 91 — 见 executionEn 注释:research 专属的单一默认持久化契约(step 6)。
+  const researchPersistenceZh = [
+    '',
+    '6. 持久化 —— `result_file` **就是**调研报告:sub 把完整发现写进该文件,你从该文件读回。**不要**围绕独立调研创建 planning-with-files 三件套(`task_plan.md` / `progress.md` / `findings.md`)或 GSD 骨架(`.planning/STATE.md` / `ROADMAP.md` / `REQUIREMENTS.md`),也不要调用 `planning-with-files` 或其任何本地化变体(如 `planning-with-files-de`):canonical skill 属于「调用方明确要求规划文档持久化」的受管 phase workflow,本地化变体永远不是它的替代品。若你明确把报告导向现有 phase 目录或专用报告路径,`result_file` 仍须携带链接 + 一段摘要 + 完成标记。',
+  ]
   return [
     '## 如何调用',
     '',
@@ -363,6 +388,7 @@ function executionZh(name) {
     '3. 若 sub 的输出含 `STATUS: NEEDS_CLARIFICATION` + 问题列表(从 `result_file` 读 —— 聊天消息可能永不到达):STOP,用 {{ host.ask_user }} 原样转达,把答案 append 进 spec,再重 spawn。',
     `4. 当 \`result_file\` 携带完成标记时:Bash \`harnessed checkpoint complete ${name} --result-file <result_file> --wait 60 --summary "<one-line>"\`。fail-CLOSED —— 除非声明的 \`artifacts_expected\` 文件全部存在、TDD boundary 通过(证据非空 / 红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 \`<promise>COMPLETE</promise>\`(或结构化 COMPLETE 状态),否则拦下。\`--wait 60\` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。\`--result <text>\` 是内联变体;\`--result-file\` 优先且在 Windows 上引号安全。\`result-wait-timeout\` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;\`--force\` 记录可审计的覆盖(\`evidence_status=overridden\`),不是静默放行。`,
     `5. 若 complete 闸门拦下:Bash \`harnessed checkpoint fail ${name} --failing-tests <n>\` 记录本次尝试。命中停机条件时会打印 \`BUDGET-EXHAUSTED\` / \`NO-PROGRESS\` / \`BREAK-LOOP\`。**仅当**三者都未触发时才允许重 spawn;任一触发即 STOP —— 重新收敛子任务范围、修掉阻塞点,或上报用户。`,
+    ...(name === 'research' ? researchPersistenceZh : []),
     '',
     NEW_MARKER,
   ].join('\n')

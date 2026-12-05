@@ -247,6 +247,83 @@ describe('codex dispatch — 4.32.21 plugin-form real manifests (T6/T7/T9)', () 
   }
 })
 
+// Phase 91 — planning-with-files codex override contract. The override cmd is
+// narrowed to one explicit `--skill planning-with-files` selection plus
+// `--global` (user-scope-only install, no cwd copy) so the install footprint is
+// provably bounded to ~/.agents/skills/planning-with-files — the exact paths
+// the verify cmd checks. `--agent` stays OUT of the manifest: the installer
+// injects the per-platform agent id at spawn time (v4.14.0 T4).
+describe('planning-with-files codex override contract (Phase 91)', () => {
+  const YAML_PATH = 'manifests/skill-packs/planning-with-files.yaml'
+  const NARROWED_CMD =
+    'npx --yes skills@latest add OthmanAdi/planning-with-files --skill planning-with-files --global --copy -y'
+
+  beforeEach(() => {
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', '')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  function loadRealManifest(): Manifest {
+    const p = resolvePath(process.cwd(), YAML_PATH)
+    const v = validateManifestFile(readFileSync(p, 'utf8'), YAML_PATH)
+    expect(v.ok, `${YAML_PATH} schema validate must pass`).toBe(true)
+    if (!v.ok) throw new Error('planning-with-files manifest validation failed')
+    return v.manifest as unknown as Manifest
+  }
+
+  it('resolves codex install to the narrowed explicit-selection command verbatim', () => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+    const r = resolveForHarness(loadRealManifest())
+    expect(r.gate).toBeNull()
+    expect(r.manifest.spec.install.method).toBe('npx-skill-installer')
+    expect(r.manifest.spec.install.cmd).toBe(NARROWED_CMD)
+  })
+
+  it('carries no explicit --agent flag (installer injects --agent codex per platform)', () => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+    const r = resolveForHarness(loadRealManifest())
+    expect(r.manifest.spec.install.cmd).not.toMatch(/(?:^|\s)(?:--agent|-a)(?:\s|=|$)/)
+  })
+
+  it('proves its target set: exactly one --skill selection matching installs_skills', () => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+    const r = resolveForHarness(loadRealManifest())
+    const install = r.manifest.spec.install
+    if (install.method !== 'npx-skill-installer') {
+      throw new Error(`expected npx-skill-installer, got ${install.method}`)
+    }
+    const selections = [
+      ...install.cmd.matchAll(
+        /(?:^|\s)(?:--skill|-s)\s+['"]?([a-zA-Z0-9][a-zA-Z0-9._-]*)['"]?(?=\s+-|\s*$)/g,
+      ),
+    ]
+    expect(selections.length).toBe(1)
+    expect(selections[0]?.[1]).toBe('planning-with-files')
+    expect(install.installs_skills).toEqual(['planning-with-files'])
+  })
+
+  it('keeps --copy (mandatory) alongside opt-in --global', () => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+    const r = resolveForHarness(loadRealManifest())
+    expect(r.manifest.spec.install.cmd).toMatch(/\B--copy\b/)
+    expect(r.manifest.spec.install.cmd).toMatch(/\B--global\b/)
+  })
+
+  it('leaves the Claude marketplace install path unchanged', () => {
+    vi.stubEnv('HARNESSED_PLATFORM', 'claude')
+    const original = loadRealManifest()
+    const r = resolveForHarness(original)
+    expect(r.manifest).toBe(original)
+    expect(r.manifest.spec.install.method).toBe('cc-plugin-marketplace')
+    expect(r.manifest.spec.install.cmd).toBe(
+      '/plugin marketplace add OthmanAdi/planning-with-files && /plugin install planning-with-files@planning-with-files',
+    )
+    expect((r.manifest.spec.install as { git_ref?: string }).git_ref).toBe('v3.4.1')
+  })
+})
+
 // v4.14.0 — 全量真实 manifest schema 校验 sweep(harness_overrides 落地的 5 个
 // manifest + 其余全部;此前只有点名校验,schema 演进缺全量回归网)。
 describe('GSD installed resource checks', () => {

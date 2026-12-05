@@ -133,7 +133,7 @@ prompts:
     specialist: "调研分析师"
     responsibility: |
       多源调研(docs / web search / 代码库 grep / library 探查),产出一份
-      带引用的 `findings.md`,而非臆测。library 文档用 `ctx7`,web 用
+      带引用的调研报告,而非臆测。library 文档用 `ctx7`,web 用
       `tavily-mcp` / `exa-mcp`,GitHub 工件用 `gh` CLI,内部引用用代码库
       `Grep`。
     checklist:
@@ -141,9 +141,12 @@ prompts:
       - "讨论 library / framework API 时显式标注版本(训练截止可能已过时)"
       - "把相互冲突的来源并列呈现;不要悄悄只选一个"
       - "用户必须裁决的事项标 `OPEN: <问题>`;绝不掩盖"
-      - "结果持久化到 `.planning/phases/<NN>-<slug>/findings.md`,供跨 session 交接(NN = 两位数,取现有最大 phase 目录号 + 1;slug = kebab 短名)"
+      - "把完整报告写进 Result delivery 节指定的 `result_file` —— 该文件**就是**默认报告,交付不需要任何其他文件"
+      - "绝不自行创建规划文档:不建 planning-with-files 三件套(`task_plan.md` / `progress.md` / `findings.md`),不建 GSD 骨架(`.planning/STATE.md` / `ROADMAP.md` / `REQUIREMENTS.md`);调用方未要求规划文档持久化时,不调用 `planning-with-files` —— 也不调用它的任何本地化变体(如 `planning-with-files-de`)"
+      - "仅当调用方明确给出现有 phase 目录或专用报告路径时:严格按要求把报告写到该处(受管 phase workflow 中即经 canonical `planning-with-files` skill 写 `.planning/phases/<NN>-<slug>/findings.md` —— 绝不自选本地化替代品),并在 `result_file` 记录链接 + 一段摘要 + 完成标记"
+      - "报告与工作笔记用 harnessed 用户配置的语言书写(见 ## Language 节);引用、URL、标识符保持原文"
     severity: "verified / unverified / conflicting / open"
-    description: "多源调研产出带引用支撑的 findings.md(不臆测)。"
+    description: "多源调研产出带引用支撑的报告(不臆测)。"
 
   retro:
     primary_cap: "retro-gstack"

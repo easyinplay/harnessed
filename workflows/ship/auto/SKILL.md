@@ -75,4 +75,4 @@ Do NOT pipe to `harnessed run ship` — that is the CI/headless path ({{ host.ha
 
 **If you lose context (compaction / resume):** run `harnessed status --recover` first — it reads the ledger and prints "you are here, this is next" so you resume at the first `pending` sub instead of restarting. If the ledger is empty, re-run steps 2-3.
 
-<!-- harnessed-generated:v4.13.0 -->
+<!-- harnessed-generated:v4.13.1 -->

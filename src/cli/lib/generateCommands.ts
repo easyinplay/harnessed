@@ -411,6 +411,20 @@ function buildExecutionBody(name: string, prompt: RolePrompt, ctx: CommandHostCo
     ...spawnLoopSteps('').map((s) =>
       s.replace('<sub>', name).replace('--task "<spec>"', '--task "$ARGUMENTS"'),
     ),
+    // Phase 91 — research-only persistence contract (sister of the step-6 text
+    // in scripts/rewrite-skill-invoke-sections.mjs executionEn/Zh, which is the
+    // bilingual canonical pair; this surface is English-only by design). The
+    // standalone `/research` trap: the main session improvised a localized PWF
+    // variant's init-session triple at the project root and the sub wrote
+    // .planning/phases/.../findings.md, tripping the planning-sync gate. The
+    // trailing `` keeps exactly one blank line before the run warning in both
+    // the research and non-research layouts.
+    ...(name === 'research'
+      ? [
+          ``,
+          `Persistence — the \`result_file\` IS the research report: the sub writes its full findings there and you read them back from that file. Do NOT create a planning-with-files triple (\`task_plan.md\` / \`progress.md\` / \`findings.md\`) or a GSD skeleton (\`.planning/STATE.md\` / \`ROADMAP.md\` / \`REQUIREMENTS.md\`) around a standalone research run, and do not invoke \`planning-with-files\` or any localized variant of it (e.g. \`planning-with-files-de\`): the canonical skill belongs to managed phase workflows whose caller explicitly asks for planning-doc persistence, and a localized variant is never a substitute for it. If you explicitly direct the report into an existing phase dir or a dedicated report path, \`result_file\` still carries the link + one-paragraph summary + completion marker.`,
+        ]
+      : []),
     ``,
     runWarning(ctx, name, 'command_execution'),
     ``,

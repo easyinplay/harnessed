@@ -45,7 +45,12 @@ spec:
     codex:
       install:
         method: npx-skill-installer
-        cmd: "npx --yes skills@latest add OthmanAdi/planning-with-files --copy -y"
+        # Phase 91 — narrowed to one explicit `--skill planning-with-files`
+        # selection plus `--global` (user-scope-only install, no cwd copy): the
+        # install footprint is provably bounded to ~/.agents/skills/planning-with-files,
+        # the exact paths verify below checks. `--agent` stays out of the manifest;
+        # the installer injects `--agent codex` per platform (v4.14.0 T4).
+        cmd: "npx --yes skills@latest add OthmanAdi/planning-with-files --skill planning-with-files --global --copy -y"
         npm_version: ^1.5.7
         # The skill target is exactly `planning-with-files` (one repo segment ==
         # one skill dir). Declaring it makes the target set provable, so the
