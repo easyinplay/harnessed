@@ -17,8 +17,15 @@
 // four checks and not the guarantee by itself — the artifact existence guard, the
 // D-4 boundary, and the budget/plateau damping carry the parts a self-report cannot.
 
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isComplete } from '../workflow/lib/ralphLoop.js'
+
+const ATTEMPT_PREFIX = 'Checkpoint-Attempt: '
+
+export function resultAttemptLine(id: string): string {
+  return `${ATTEMPT_PREFIX}${id}`
+}
 
 /** 'not_provided' — no claim was supplied; the caller WARNS (back-compat: callers
  *      predating this flag must keep working).
@@ -34,26 +41,48 @@ export interface ClaimInput {
   /** Path to the same, for callers that cannot safely quote it (Windows). Wins
    *  over `result` when both are given. */
   resultFile?: string
+  /** Checkpoint-only binding; SDK completion does not supply this. */
+  attemptId?: string
 }
 
 export interface ClaimResult {
   verdict: ClaimVerdict
   /** Where the text came from — the file path, or '--result'; null when unprovided. */
   source: string | null
+  /** Presence of a managed claim, or proof of its exact attempt and accepted bytes. */
+  hasAttemptLine?: true
+  attemptDigest?: string
 }
 
 export async function verifyCompletionClaim(input: ClaimInput): Promise<ClaimResult> {
   if (input.resultFile) {
-    let text: string
+    let bytes: Buffer
     try {
-      text = await readFile(input.resultFile, 'utf8')
+      bytes = await readFile(input.resultFile)
     } catch {
       return { verdict: 'incomplete', source: input.resultFile }
     }
-    return { verdict: isComplete(text) ? 'complete' : 'incomplete', source: input.resultFile }
+    const text = bytes.toString('utf8')
+    const lines = text.split(/\r?\n/).filter((line) => line.startsWith(ATTEMPT_PREFIX))
+    return {
+      verdict: isComplete(text) ? 'complete' : 'incomplete',
+      source: input.resultFile,
+      ...(lines.length > 0 && { hasAttemptLine: true }),
+      ...(input.attemptId &&
+        lines.length === 1 &&
+        lines[0] === resultAttemptLine(input.attemptId) && {
+          attemptDigest: createHash('sha256').update(bytes).digest('hex'),
+        }),
+    }
   }
   if (typeof input.result === 'string' && input.result.trim() !== '') {
-    return { verdict: isComplete(input.result) ? 'complete' : 'incomplete', source: '--result' }
+    return {
+      verdict: isComplete(input.result) ? 'complete' : 'incomplete',
+      source: '--result',
+      ...(input.result.split(/\r?\n/).some((line) => line.startsWith(ATTEMPT_PREFIX)) && {
+        hasAttemptLine: true,
+      }),
+    }
   }
   return { verdict: 'not_provided', source: null }
 }

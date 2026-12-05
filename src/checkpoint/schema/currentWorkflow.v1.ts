@@ -62,6 +62,27 @@ export const SubProgressEntry = Type.Object(
     // G6 — failure counter; incremented only on each ->failed transition (drives
     // breakLoop detection). 'rejected' is terminal and does NOT increment it.
     fail_count: Type.Optional(Type.Integer({ minimum: 0 })),
+    // Absent: legacy/manual; null: invalidated, awaiting a new dispatch.
+    // The containing workflow and entry identify the run and sub.
+    result_attempt: Type.Optional(
+      Type.Union([
+        Type.Null(),
+        Type.Object(
+          {
+            id: Type.String({ pattern: '^[0-9a-f-]{36}$' }),
+            owner: Type.String({ minLength: 1 }),
+            number: Type.Integer({ minimum: 0 }),
+            result_file: Type.String({ minLength: 1 }),
+            git_head: Type.Union([
+              Type.String({ pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }),
+              Type.Null(),
+            ]),
+            accepted_digest: Type.Optional(Type.String({ pattern: '^[0-9a-f]{64}$' })),
+          },
+          { additionalProperties: false },
+        ),
+      ]),
+    ),
     // 4.26.0 (A3 serial-order guard) — seeding-time serial/parallel semantics
     // carried over from the gates plan (fire[].mode/order). Optional: pre-4.26.0
     // envelopes lack them, and the guard no-ops on entries without `mode`

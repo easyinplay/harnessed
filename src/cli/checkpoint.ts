@@ -42,8 +42,11 @@
 // pre-check), not a reimplementation.
 
 import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 import type { Command } from 'commander'
 import type { AdoptRefusal, AdoptSuccess } from '../checkpoint/adoptSlot.js'
+import { type ClaimInput, verifyCompletionClaim } from '../checkpoint/completionClaim.js'
+import type { CurrentWorkflowV1Type } from '../checkpoint/schema/currentWorkflow.v1.js'
 import { checkPathSafe } from '../manifest/lib/path-guard.js'
 import {
   HOST_IDS,
@@ -51,6 +54,11 @@ import {
   type HostResolutionSkip,
 } from '../platform/platform.js'
 import { defaultRunDeps, type RunDeps } from '../platform/runDeps.js'
+import {
+  isManagedResultPath,
+  matchesResultBaseline,
+  resultAttemptOwner,
+} from './lib/resultArtifact.js'
 
 // `adopt` (Phase 67 T6) is the one action with no `<sub>` positional — it acts on
 // THIS repo's slot, not on a named sub-workflow.
@@ -157,24 +165,10 @@ async function absorbIntentFor(sub: string): Promise<void> {
   }
 }
 
-/** Read the sub-progress ledger once per action. Any internal error → warn + []
- *  (fail-soft: a runtime fault, not a config error — the 4.23.2 fail-closed carve-out
- *  is for static config bugs only).
- *
- *  T2.7 — deliberately ONE read shared by the serial-order guard and the loop
- *  guarantees (prior-attempt damping state). Adding a second read here would shift the
- *  per-action read count that the ledger unit tests queue their fixtures against. */
-async function readLedgerSafe(
-  deps: RunDeps = defaultRunDeps,
-): Promise<import('../checkpoint/schema/currentWorkflow.v1.js').SubProgressEntryType[]> {
-  try {
-    const { readCurrentWorkflow } = await import('../checkpoint/state.js')
-    const wf = await readCurrentWorkflow()
-    return wf?.sub_progress ?? []
-  } catch (e) {
-    deps.warn(`[harnessed] ledger read skipped (fail-soft): ${(e as Error).message}`)
-    return []
-  }
+function sameWorkflowRun(before: CurrentWorkflowV1Type | null, current: CurrentWorkflowV1Type) {
+  return (
+    before !== null && before.started_at === current.started_at && before.phase === current.phase
+  )
 }
 
 /** Fail-closed enforcement half of the serial-order guard: false = blocked
@@ -264,20 +258,15 @@ function sleep(ms: number): Promise<void> {
  * Tolerates a file that does not exist yet AND a file that is still being written:
  * both read as "no marker yet" and keep the wait alive.
 
- * Returns true once the marker showed up, false on timeout.
+ * Returns the same snapshot used to decide readiness, or the last one on timeout.
  */
-async function waitForResultClaim(
-  resultFile: string,
-  seconds: number,
-  pollMs: number,
-): Promise<boolean> {
-  const { verifyCompletionClaim } = await import('../checkpoint/completionClaim.js')
+async function waitForResultClaim(input: ClaimInput, seconds: number, pollMs: number) {
   const deadline = Date.now() + seconds * 1000
   for (;;) {
-    const claim = await verifyCompletionClaim({ resultFile })
-    if (claim.verdict === 'complete') return true
+    const claim = await verifyCompletionClaim(input)
+    const ready = claim.verdict === 'complete' && (!input.attemptId || !!claim.attemptDigest)
     const remaining = deadline - Date.now()
-    if (remaining <= 0) return false
+    if (ready || remaining <= 0) return { claim, ready }
     await sleep(Math.min(pollMs, remaining))
   }
 }
@@ -452,7 +441,48 @@ export async function runCheckpointComplete(
   // 4.26.0 (A3) — serial-order guard BEFORE the evidence guard: jumping a
   // pending serial predecessor is a transition violation regardless of
   // whatever artifacts this sub can show.
-  const preLedger = await readLedgerSafe(deps)
+  const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
+  let before: CurrentWorkflowV1Type | null
+  try {
+    before = await readCurrentWorkflow()
+  } catch (e) {
+    deps.error(
+      `[harnessed] checkpoint complete BLOCKED: could not read ledger: ${(e as Error).message}`,
+    )
+    deps.exit(1)
+    return
+  }
+  const preLedger = before?.sub_progress ?? []
+  const entry = preLedger.find((e) => e.sub === sub)
+  const attempt = entry?.result_attempt
+  const rejectResult = (reason: string) => {
+    deps.error(`[harnessed] checkpoint complete BLOCKED: ${sub}: ${reason}`)
+    deps.exit(1)
+  }
+  const waitSeconds = opts.wait ?? 0
+  if (waitSeconds > 0 && !opts.resultFile) {
+    deps.error('[harnessed] checkpoint complete: --wait 必须搭配 --result-file')
+    deps.exit(2)
+    return
+  }
+  if (
+    attempt === null ||
+    (!attempt &&
+      ((entry?.fail_count ?? 0) > 0 ||
+        (opts.resultFile && isManagedResultPath(opts.resultFile)))) ||
+    (attempt &&
+      (attempt.owner !== resultAttemptOwner() ||
+        attempt.number !== (entry?.fail_count ?? 0) ||
+        !opts.resultFile ||
+        resolve(opts.resultFile) !== attempt.result_file))
+  ) {
+    rejectResult(
+      entry?.status === 'done'
+        ? 'subtask is already complete; reopen it before dispatching new work'
+        : 'result does not belong to the current dispatch; rerun harnessed prompt and use its --result-file',
+    )
+    return
+  }
   if (!enforceSerialOrder('complete', sub, findSerialBlockers(preLedger, sub), opts.force, deps)) {
     deps.exit(1)
     return
@@ -466,30 +496,37 @@ export async function runCheckpointComplete(
   // whatever the sub produced) and BEFORE the evidence guards, and it WEAKENS
   // none of them: the promise verdict is still enforced below, on the very same
   // predicate the poll used. ──
-  const waitSeconds = opts.wait ?? 0
+  const claimInput: ClaimInput = {
+    ...(opts.result !== undefined ? { result: opts.result } : {}),
+    ...(opts.resultFile !== undefined ? { resultFile: opts.resultFile } : {}),
+    ...(attempt ? { attemptId: attempt.id } : {}),
+  }
   let waitTimeoutMessage: string | undefined
-  if (waitSeconds > 0) {
+  let claim: Awaited<ReturnType<typeof verifyCompletionClaim>>
+  if (waitSeconds > 0 && opts.resultFile) {
     const resultFile = opts.resultFile
-    if (!resultFile) {
-      deps.error(
-        '[harnessed] checkpoint complete: --wait 必须搭配 --result-file —— 没有可等待的结果文件',
-      )
-      deps.exit(2)
-      return
-    }
     const pollMs = opts.waitPollMs ?? RESULT_WAIT_POLL_MS
     deps.log(
       `[harnessed] 等待 ${waitSeconds}s 内 ${resultFile} 携带完成标记（每 ${pollMs}ms 轮询一次）`,
     )
-    const ready = await waitForResultClaim(resultFile, waitSeconds, pollMs)
-    if (ready) {
+    const waited = await waitForResultClaim(claimInput, waitSeconds, pollMs)
+    claim = waited.claim
+    if (waited.ready) {
       deps.log(`[harnessed] 结果文件已就绪: ${resultFile}`)
     } else {
       waitTimeoutMessage = `result-wait-timeout: 等待 ${waitSeconds}s 后 ${resultFile} 仍未携带完成标记（既没有 verbatim <promise>COMPLETE</promise>，也没有结构化 COMPLETE 状态）`
     }
+  } else {
+    claim = await verifyCompletionClaim(claimInput)
+  }
+  if (attempt ? !claim.attemptDigest : claim.hasAttemptLine) {
+    rejectResult(
+      waitTimeoutMessage ??
+        'result is missing the current dispatch identity or belongs to a different dispatch',
+    )
+    return
   }
   const { checkArtifacts } = await import('../checkpoint/evidence.js')
-  const { mutateSubProgress } = await import('../checkpoint/state.js')
   // B1 (v4.19.0): workflows/ 是运行时资产 — 经 assetsRoot seam(npm/dev 下
   // === packageRoot,compiled 下指向解包目录)。
   const { getAssetsRoot } = await import('../platform/assetsRoot.js')
@@ -524,11 +561,6 @@ export async function runCheckpointComplete(
   // NOT supplied is an advisory warning, because callers predating the flag must keep
   // working and because the promise is structurally a self-report (ECC
   // gan-style-harness:15-17) — it is one check among four, not the guarantee. ──
-  const { verifyCompletionClaim } = await import('../checkpoint/completionClaim.js')
-  const claim = await verifyCompletionClaim({
-    ...(opts.result !== undefined ? { result: opts.result } : {}),
-    ...(opts.resultFile !== undefined ? { resultFile: opts.resultFile } : {}),
-  })
   const claimBlocks =
     claim.verdict === 'incomplete'
       ? [
@@ -563,7 +595,7 @@ export async function runCheckpointComplete(
       `[harnessed] checkpoint complete ${waitTimeoutMessage}（--force: 已记为 audited override）`,
     )
   }
-  if (allMissing.length > 0 && !opts.force) {
+  if (allMissing.length > 0 && !opts.force && !(attempt && entry?.status === 'done')) {
     deps.error(
       `[harnessed] checkpoint complete BLOCKED: ${sub} — ${allMissing.length} item(s) missing (evidence guard + .planning/ sync, fail-closed):`,
     )
@@ -600,42 +632,103 @@ export async function runCheckpointComplete(
           evidence_status: evidenceStatus,
           completion_claim: claim.verdict,
         }
-  await mutateSubProgress((e) => markIfSeeded(e, sub, 'done', markOpts))
+  const { collectScaleMetrics, assessScale } = await import('../checkpoint/scale.js')
+  const { nextPending } = await import('../checkpoint/ledger.js')
+  const verifyMode = before
+    ? assessScale(await collectScaleMetrics(process.cwd(), markIfSeeded(preLedger, sub, 'done')))
+    : undefined
+  const publish = () =>
+    completePhase({
+      phaseId: sub,
+      status: 'complete',
+      lastTask: opts.summary ?? `phase ${sub} complete`,
+      // The callback owns the workflow lock. Do not re-enter it through the engine hook.
+      transitionWorkflowComplete: false,
+    })
+  const sameRun = (s: CurrentWorkflowV1Type) => sameWorkflowRun(before, s)
+  let afterMark: CurrentWorkflowV1Type | undefined
+  let allResolved = false
+  let accepted = false
+  let rejection = 'dispatch or ledger state changed; no checkpoint was written'
+  // Resolve Git ancestry outside the ledger lock; the locked transform still
+  // requires the same dispatch and Git baseline before publishing anything.
+  const baselineMatches = !attempt || entry?.status === 'done' || matchesResultBaseline(attempt)
+  await mutateWorkflow(
+    async (s) => {
+      const entries = s.sub_progress ?? []
+      const current = entries.find((e) => e.sub === sub)
+      const binding = current?.result_attempt
+      if (
+        !sameRun(s) ||
+        (current?.fail_count ?? 0) !== (entry?.fail_count ?? 0) ||
+        binding?.id !== attempt?.id ||
+        binding === null ||
+        (attempt &&
+          (binding?.owner !== resultAttemptOwner() ||
+            binding.number !== attempt.number ||
+            binding.result_file !== attempt.result_file ||
+            binding.git_head !== attempt.git_head))
+      )
+        return s
+      if (attempt && current?.status === 'done') {
+        accepted = binding?.accepted_digest === claim.attemptDigest
+        rejection = 'result bytes differ from the accepted dispatch receipt'
+        return s
+      }
+      if (current?.status !== entry?.status || (attempt && current?.status !== 'pending')) return s
+      if (!baselineMatches) {
+        rejection =
+          'Git HEAD is not the dispatch baseline or its descendant; no checkpoint was written'
+        return s
+      }
+      if (!opts.force && findSerialBlockers(entries, sub).length > 0) return s
+
+      let marked = markIfSeeded(entries, sub, 'done', markOpts)
+      if (attempt && claim.attemptDigest) {
+        const acceptedAttempt = { ...attempt, accepted_digest: claim.attemptDigest }
+        marked = marked.map((e) => (e.sub === sub ? { ...e, result_attempt: acceptedAttempt } : e))
+      }
+      allResolved = nextPending(marked) === null
+      // Keep mark, terminal decision and checkpoint file publication in the same
+      // critical section. Reopen/start cannot pass between validation and publication.
+      await publish()
+      afterMark = {
+        ...s,
+        sub_progress: marked,
+        ...(verifyMode && { verify_mode: verifyMode }),
+        ...(allResolved && { status: 'complete', completed_at: new Date().toISOString() }),
+      }
+      accepted = true
+      return afterMark
+    },
+    async () => {
+      if (before) return
+      await publish()
+      accepted = true
+    },
+  )
+  if (!accepted) {
+    rejectResult(rejection)
+    return
+  }
+  if (attempt && !afterMark) {
+    deps.log(`[harnessed] checkpoint already complete: ${sub}`)
+    deps.exit(0)
+    return
+  }
   // 4.22.0 T6 — a leaf intent for THIS sub is satisfied by its completion.
   await absorbIntentFor(sub)
 
-  // G1 — recompute scale from the post-mark ledger + working-tree size and
-  // record verify_mode on the envelope (advisory; consumed by the verify skill).
-  const { collectScaleMetrics, assessScale } = await import('../checkpoint/scale.js')
-  const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
-  const afterMark = await readCurrentWorkflow()
-  if (afterMark) {
-    const metrics = await collectScaleMetrics(process.cwd(), afterMark.sub_progress ?? [])
-    const verifyMode = assessScale(metrics)
-    // Locked RMW that touches ONLY verify_mode. The metrics are computed outside
-    // the lock (they shell out to git), but the write used to be
-    // `writeCurrentWorkflow({ ...afterMark, verify_mode })` — a whole-record
-    // replace of a snapshot taken before that git work, so a `checkpoint
-    // complete` for a sibling sub landing in between had its ledger mark rolled
-    // back. Parallel subs are a supported shape, so that window is real.
-    await mutateWorkflow((s) => ({ ...s, verify_mode: verifyMode }))
+  // Later advisory writes must not land on a reopened or replaced record.
+  const stillCommitted = (s: CurrentWorkflowV1Type) => {
+    if (!sameRun(s)) return false
+    const current = s.sub_progress?.find((e) => e.sub === sub)
+    return (
+      (entry ? current?.status === 'done' : !current) &&
+      (current?.fail_count ?? 0) === (entry?.fail_count ?? 0) &&
+      current?.result_attempt?.id === attempt?.id
+    )
   }
-
-  // v5.0 Spec 1 — a master chain has many subs; completing ONE sub must not
-  // flip the whole workflow to 'complete'. Reuse the post-mark ledger read
-  // above (the verify_mode write does not touch sub_progress, so afterMark's
-  // ledger is current) and use nextPending: null (all subs resolved, incl. the
-  // empty/unseeded ledger where nextPending([])===null) → transition workflow
-  // complete (legacy single-sub behavior); non-null (pending subs remain) →
-  // keep workflow active.
-  const { nextPending } = await import('../checkpoint/ledger.js')
-  const allResolved = nextPending(afterMark?.sub_progress ?? []) === null
-  await completePhase({
-    phaseId: sub,
-    status: 'complete',
-    lastTask: opts.summary ?? `phase ${sub} complete`,
-    transitionWorkflowComplete: allResolved,
-  })
 
   // First-time CodeGraph bootstrap — hung HERE, on the workflow-complete
   // transition (`allResolved`, the same condition that flipped the workflow, not a
@@ -672,7 +765,7 @@ export async function runCheckpointComplete(
   // without --tokens (manual `harnessed compact` is the other path).
   const { shouldAutoCompact, compactWorkflow } = await import('../checkpoint/compact.js')
   if (shouldAutoCompact(opts.tokens != null ? Number(opts.tokens) : undefined)) {
-    const c = await compactWorkflow()
+    const c = await compactWorkflow(stillCommitted)
     if (c.evicted > 0) {
       deps.log(
         `[harnessed] auto-compact: evicted ${c.evicted} resolved entries (-${c.pct_saved}% tokens)`,
@@ -691,7 +784,7 @@ export async function runCheckpointComplete(
         '../checkpoint/retroMeta.js'
       )
       const { mutateStore, mutateWorkflow } = await import('../checkpoint/state.js')
-      const { repoKey } = await import('../checkpoint/workflowStore.js')
+      const { activeKey, repoKey } = await import('../checkpoint/workflowStore.js')
 
       const ship = defaultShipReady(process.cwd())
       const key = repoKey()
@@ -700,6 +793,14 @@ export async function runCheckpointComplete(
       // Bump the per-repo retro counter (store sidecar; survives activate()).
       let retroDue = false
       await mutateStore((store) => {
+        const current = store.workflows[activeKey()] ?? store.workflows[key]
+        if (
+          !current ||
+          current.status !== 'complete' ||
+          !sameRun(current) ||
+          (attempt && !stillCommitted(current))
+        )
+          return store
         const meta = { ...(store.retro_meta ?? {}) }
         const next = incrementPhases(meta[key])
         meta[key] = next
@@ -710,12 +811,11 @@ export async function runCheckpointComplete(
       // Merge the flags onto the latest envelope (read by the G4 inject twins) in
       // ONE locked read-modify-write; a separate read then whole-record write lost
       // any concurrent ledger update that landed between them.
-      await mutateWorkflow((s) => ({
-        ...s,
-        ship_ready: ship.ready,
-        ship_commits: ship.commits,
-        retro_due: retroDue,
-      }))
+      await mutateWorkflow((s) =>
+        s.status === 'complete' && sameRun(s) && (!attempt || stillCommitted(s))
+          ? { ...s, ship_ready: ship.ready, ship_commits: ship.commits, retro_due: retroDue }
+          : s,
+      )
     } catch {
       // fail-soft — never let a reminder break the checkpoint
     }
@@ -753,7 +853,10 @@ export async function runCheckpointFail(
   const spawnFailure = isSpawnFailure(opts.failure) ? opts.failure : undefined
   // 4.26.0 (A3) — same serial-order guard: failing a serial successor while
   // its predecessor is still pending is the same sequence jump.
-  const preLedger = await readLedgerSafe(deps)
+  const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
+  const before = await readCurrentWorkflow()
+  const preLedger = before?.sub_progress ?? []
+  const entry = preLedger.find((e) => e.sub === sub)
   if (!enforceSerialOrder('fail', sub, findSerialBlockers(preLedger, sub), opts.force, deps)) {
     deps.exit(1)
     return
@@ -790,32 +893,58 @@ export async function runCheckpointFail(
   const { resolveAttemptBudget, isBudgetExhausted } = await import('../checkpoint/budget.js')
   const budget = await resolveAttemptBudget(sub, assetsRoot)
 
-  const { mutateSubProgress } = await import('../checkpoint/state.js')
-  await mutateSubProgress((e) =>
-    markIfSeeded(e, sub, 'failed', {
-      attempt_budget: budget,
-      ...(nextProgress ? { progress: nextProgress } : {}),
-      // T4 — omitted when absent so an untagged failure leaves NO key on the entry
-      // (13 eval goldens compare the serialized ledger verbatim).
-      ...(spawnFailure ? { spawn_failure: spawnFailure } : {}),
-    }),
+  // Publish the failure under the same lock that invalidates the dispatch.
+  // A reissued prompt cannot publish a new completion before this write lands.
+  const publish = () =>
+    completePhase({
+      phaseId: sub,
+      status: 'failed',
+      lastTask: `FAILED: ${opts.summary ?? ''}`,
+      transitionWorkflowComplete: false,
+    })
+  let latest: CurrentWorkflowV1Type | undefined
+  let recorded = false
+  await mutateWorkflow(
+    async (s) => {
+      const entries = s.sub_progress ?? []
+      const current = entries.find((e) => e.sub === sub)
+      if (
+        !sameWorkflowRun(before, s) ||
+        current?.status !== entry?.status ||
+        current?.fail_count !== entry?.fail_count ||
+        current?.result_attempt?.id !== entry?.result_attempt?.id ||
+        (!opts.force && findSerialBlockers(entries, sub).length > 0)
+      )
+        return s
+      latest = {
+        ...s,
+        sub_progress: markIfSeeded(entries, sub, 'failed', {
+          attempt_budget: budget,
+          ...(nextProgress ? { progress: nextProgress } : {}),
+          // T4 — omitted when absent so an untagged failure leaves NO key on the entry
+          // (13 eval goldens compare the serialized ledger verbatim).
+          ...(spawnFailure ? { spawn_failure: spawnFailure } : {}),
+        }),
+      }
+      await publish()
+      recorded = true
+      return latest
+    },
+    async () => {
+      if (before) return
+      await publish()
+      recorded = true
+    },
   )
+  if (!recorded) {
+    deps.error(`[harnessed] checkpoint fail BLOCKED: ${sub}: dispatch or ledger state changed`)
+    deps.exit(1)
+    return
+  }
   // 4.22.0 T6 — a failed sub is still a RESOLVED sub for its leaf intent.
   await absorbIntentFor(sub)
-  // v5.0 Spec 1 — a failed sub must NOT flip the workflow to 'complete'. The
-  // failed entry lives in the ledger; the orchestrator/user reads it and
-  // decides STOP. Workflow stays 'active'.
-  await completePhase({
-    phaseId: sub,
-    status: 'failed',
-    lastTask: `FAILED: ${opts.summary ?? ''}`,
-    transitionWorkflowComplete: false,
-  })
-  // G6 — after recording the failure, detect a fix-forget-repeat loop and
-  // surface a break-loop directive (the skill doc carries the 5-dim analysis).
-  const { readCurrentWorkflow } = await import('../checkpoint/state.js')
+  // G6 — use the decision's own ledger, not a potentially reissued attempt.
   const { detectLoop, LOOP_THRESHOLD } = await import('../checkpoint/breakLoop.js')
-  const latest = await readCurrentWorkflow()
   const loops = detectLoop(latest?.sub_progress ?? [])
   const looped = loops.find((l) => l.sub === sub)
   if (looped) {

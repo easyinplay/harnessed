@@ -26,7 +26,7 @@ vi.mock('../../src/checkpoint/state.js', () => ({
 }))
 
 import { completePhase } from '../../src/checkpoint/engineHook.js'
-import { mutateSubProgress } from '../../src/checkpoint/state.js'
+import { mutateWorkflow, readCurrentWorkflow } from '../../src/checkpoint/state.js'
 import { registerCheckpoint } from '../../src/cli/checkpoint.js'
 
 class ExitError extends Error {
@@ -67,15 +67,25 @@ async function runCli(argv: string[]): Promise<{ code: number; stderr: string }>
   return { code, stderr }
 }
 
-/** Replay the ledger mutation the CLI handed to `mutateSubProgress`. */
-function replayLedger(): Array<Record<string, unknown>> {
-  const mutator = vi.mocked(mutateSubProgress).mock.calls[0]?.[0] as (
-    e: unknown[],
-  ) => Array<Record<string, unknown>>
-  return mutator([{ sub: 'task-code', status: 'pending', gate_fired: true }])
+async function recordedEntry() {
+  return (await readCurrentWorkflow())?.sub_progress?.[0]
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(readCurrentWorkflow).mockResolvedValue({
+    schemaVersion: 'harnessed.current-workflow.v1',
+    phase: 'task',
+    status: 'active',
+    last_checkpoint_path: null,
+    started_at: '2026-06-05T00:00:00.000Z',
+    sub_progress: [{ sub: 'task-code', status: 'pending', gate_fired: true }],
+  })
+  vi.mocked(mutateWorkflow).mockImplementation(async (transform) => {
+    const state = await readCurrentWorkflow()
+    if (state) vi.mocked(readCurrentWorkflow).mockResolvedValue(await transform(state))
+  })
+})
 afterEach(() => vi.restoreAllMocks())
 
 describe('checkpoint fail --failure <kind>', () => {
@@ -90,7 +100,7 @@ describe('checkpoint fail --failure <kind>', () => {
       'timed out',
     ])
     expect(code).toBe(1) // a recorded failure still exits 1
-    expect(replayLedger()[0]?.spawn_failure).toBe('SpawnTimeout')
+    expect((await recordedEntry())?.spawn_failure).toBe('SpawnTimeout')
   })
 
   it('accepts every one of the five and nothing else', async () => {
@@ -103,7 +113,7 @@ describe('checkpoint fail --failure <kind>', () => {
     ]) {
       vi.clearAllMocks()
       await runCli(['checkpoint', 'fail', 'task-code', '--failure', kind])
-      expect(replayLedger()[0]?.spawn_failure).toBe(kind)
+      expect((await recordedEntry())?.spawn_failure).toBe(kind)
     }
   })
 
@@ -119,13 +129,13 @@ describe('checkpoint fail --failure <kind>', () => {
     expect(stderr).toContain('SpawnOops')
     expect(stderr).toContain('SpawnTimeout')
     // fail-CLOSED: nothing touched the ledger or the checkpoint envelope
-    expect(vi.mocked(mutateSubProgress)).not.toHaveBeenCalled()
+    expect(vi.mocked(mutateWorkflow)).not.toHaveBeenCalled()
     expect(vi.mocked(completePhase)).not.toHaveBeenCalled()
   })
 
   it('omitting the flag leaves the entry without the key (eval-golden fence)', async () => {
     await runCli(['checkpoint', 'fail', 'task-code', '--summary', 'plain failure'])
-    const entry = replayLedger()[0] as object
+    const entry = (await recordedEntry()) as object
     expect(Object.hasOwn(entry, 'spawn_failure')).toBe(false)
     expect(JSON.stringify(entry)).not.toContain('spawn_failure')
   })

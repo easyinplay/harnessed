@@ -9,15 +9,62 @@
 // to be an artifact the orchestrator goes and READS — never a notification it hopes
 // to receive.
 //
-// The path is a PURE function of (cwd, session, sub): no clock, no randomness, no
-// PID. The orchestrator and the sub therefore agree on the path with no handshake,
-// and `harnessed checkpoint complete --result-file` can point at it without the
-// caller inventing a name.
+// The path is a pure function of (cwd, session, sub, optional dispatch ID).
+// Managed dispatch IDs come from the ledger, not from the caller or file mtime.
+// The orchestrator and sub use the same path from the generated prompt.
 
-import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { basename, resolve } from 'node:path'
+import type { SubProgressEntryType } from '../../checkpoint/schema/currentWorkflow.v1.js'
 import { activeKey, repoKey } from '../../checkpoint/workflowStore.js'
 import { checkSafeSegment } from '../../manifest/lib/path-guard.js'
+import { detectPlatform } from '../../platform/platform.js'
+
+const ATTEMPT_ID = '[0-9a-f-]{36}'
+const MANAGED_FILENAME = new RegExp(`\\.attempt-${ATTEMPT_ID}\\.md$`, 'i')
+export type ResultAttempt = NonNullable<SubProgressEntryType['result_attempt']>
+
+export function resultAttemptOwner(): string {
+  return `${detectPlatform().id}:${activeKey()}`
+}
+
+function gitOutput(cwd: string, args: string[]): string | null {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
+export function newResultAttempt(sub: string, number: number): ResultAttempt {
+  const cwd = process.cwd()
+  const id = randomUUID()
+  const head = gitOutput(cwd, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  return {
+    id,
+    owner: resultAttemptOwner(),
+    number,
+    result_file: resultArtifactPath(sub, cwd, id),
+    git_head: head && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(head) ? head : null,
+  }
+}
+
+export function matchesResultBaseline(attempt: ResultAttempt): boolean {
+  return (
+    attempt.git_head === null ||
+    gitOutput(process.cwd(), ['merge-base', '--is-ancestor', attempt.git_head, 'HEAD']) !== null
+  )
+}
+
+export function isManagedResultPath(path: string): boolean {
+  return MANAGED_FILENAME.test(basename(path))
+}
 
 /** Scope digest length (hex chars). Short enough to stay readable inside a path,
  *  long enough that two sessions of one repo do not collide in practice. */
@@ -51,7 +98,13 @@ export function resultArtifactScope(cwd: string = process.cwd()): string {
  *  `sub` goes through the existing safe-segment guard first: it is a path segment
  *  built from a CLI argument, and a `../` in it must never escape the results dir.
  */
-export function resultArtifactPath(sub: string, cwd: string = process.cwd()): string {
+export function resultArtifactPath(
+  sub: string,
+  cwd: string = process.cwd(),
+  attemptId?: string,
+): string {
   checkSafeSegment(sub)
-  return resolve(cwd, '.harnessed', 'results', resultArtifactScope(cwd), `${sub}.md`)
+  if (attemptId !== undefined) checkSafeSegment(attemptId)
+  const name = attemptId === undefined ? `${sub}.md` : `${sub}.attempt-${attemptId}.md`
+  return resolve(cwd, '.harnessed', 'results', resultArtifactScope(cwd), name)
 }

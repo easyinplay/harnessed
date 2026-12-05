@@ -171,15 +171,20 @@ export async function mutateSubProgress(
  *  snapshot back to flip status to active, restoring `done` on the very path
  *  (a verify rejection arriving after the chain closed) reopen exists for.
  *
- *  `fn` gets the current record and returns the next one. No-op when there is no
- *  workflow record, sister to `mutateSubProgress`. */
+ *  Returning the same record skips the write. The optional missing-record handler
+ *  and async transform both run inside the lock and must not re-enter it. */
 export async function mutateWorkflow(
-  fn: (s: CurrentWorkflowV1Type) => CurrentWorkflowV1Type,
+  fn: (s: CurrentWorkflowV1Type) => CurrentWorkflowV1Type | Promise<CurrentWorkflowV1Type>,
+  onMissing?: () => void | Promise<void>,
 ): Promise<void> {
   await withLock(async () => {
     const s = await readCurrentWorkflow()
-    if (!s) return
-    await writeCurrentWorkflowUnlocked(fn(s))
+    if (!s) {
+      await onMissing?.()
+      return
+    }
+    const next = await fn(s)
+    if (next !== s) await writeCurrentWorkflowUnlocked(next)
   })
 }
 

@@ -102,6 +102,11 @@ describe('cli/checkpoint — start/complete/fail', () => {
     // Default: no active workflow record → nextPending([])===null → completion
     // transitions the workflow to 'complete' (empty-ledger / single-sub legacy).
     vi.mocked(readCurrentWorkflow).mockResolvedValue(null)
+    vi.mocked(mutateWorkflow).mockImplementation(async (transform, onMissing) => {
+      const state = await readCurrentWorkflow()
+      if (state) vi.mocked(readCurrentWorkflow).mockResolvedValue(await transform(state))
+      else await onMissing?.()
+    })
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -137,7 +142,7 @@ describe('cli/checkpoint — start/complete/fail', () => {
       ],
     }
     vi.mocked(mutateWorkflow).mockImplementation(async (transform) => {
-      stored = transform(stored)
+      stored = await transform(stored)
     })
     const plan = JSON.stringify({
       master: 'plan',
@@ -181,7 +186,7 @@ describe('cli/checkpoint — start/complete/fail', () => {
       phaseId: 'task-code',
       status: 'complete',
       lastTask: 'done X',
-      transitionWorkflowComplete: true,
+      transitionWorkflowComplete: false,
     })
     expect(activatePhase).not.toHaveBeenCalled()
   })
@@ -194,7 +199,7 @@ describe('cli/checkpoint — start/complete/fail', () => {
       phaseId: 'task-code',
       status: 'complete',
       lastTask: 'phase task-code complete',
-      transitionWorkflowComplete: true,
+      transitionWorkflowComplete: false,
     })
   })
 
@@ -300,8 +305,7 @@ describe('cli/checkpoint — start/complete/fail', () => {
   })
 
   it('cell 12 — fail sub 3× → third invocation stderr contains BREAK-LOOP', async () => {
-    // Simulate fail_count incrementing across 3 fail calls. mutateSubProgress is a
-    // no-op mock, so we drive the counter via readCurrentWorkflow return values.
+    // Let the locked mutation carry fail_count across all three invocations.
     const makeWorkflow = (failCount: number) =>
       ledger([{ sub: 'task-loop', status: 'failed' }]).sub_progress
         ? {
@@ -321,16 +325,7 @@ describe('cli/checkpoint — start/complete/fail', () => {
           }
         : null
 
-    // First two fails: fail_count < 3, no BREAK-LOOP. Each fail invocation reads
-    // the workflow TWICE since 4.26.0 (serial-order guard pre-mutate read + the
-    // breakLoop post-mark read), so queue each value twice.
-    vi.mocked(readCurrentWorkflow)
-      .mockResolvedValueOnce(makeWorkflow(1))
-      .mockResolvedValueOnce(makeWorkflow(1))
-      .mockResolvedValueOnce(makeWorkflow(2))
-      .mockResolvedValueOnce(makeWorkflow(2))
-      .mockResolvedValueOnce(makeWorkflow(3))
-      .mockResolvedValueOnce(makeWorkflow(3))
+    vi.mocked(readCurrentWorkflow).mockResolvedValue(makeWorkflow(0))
 
     const r1 = await runCli(['checkpoint', 'fail', 'task-loop'])
     expect(r1.code).toBe(1)
@@ -345,20 +340,22 @@ describe('cli/checkpoint — start/complete/fail', () => {
     expect(r3.stderr).toContain('BREAK-LOOP')
   })
 
-  it('cell 11 — complete the LAST pending sub (none remain) → workflow completed (transitionWorkflowComplete:true)', async () => {
+  it('cell 11 — complete the LAST pending sub (none remain) → workflow completed under the ledger lock', async () => {
     // After the mark, every sub is resolved (done/skipped) → nextPending null.
     vi.mocked(readCurrentWorkflow).mockResolvedValue(
       ledger([
         { sub: 'task-code', status: 'done' },
         { sub: 'task-clarify', status: 'skipped' },
         { sub: 'task-review', status: 'done' },
-        { sub: 'task-verify', status: 'done' },
+        { sub: 'task-verify', status: 'pending' },
       ]),
     )
     const { code } = await runCli(['checkpoint', 'complete', 'task-verify'])
     expect(code).toBe(0)
     expect(completePhase).toHaveBeenCalledTimes(1)
     const arg = vi.mocked(completePhase).mock.calls[0]?.[0]
-    expect(arg?.transitionWorkflowComplete).toBe(true)
+    expect(arg?.transitionWorkflowComplete).toBe(false)
+    expect((await readCurrentWorkflow())?.status).toBe('complete')
+    expect((await readCurrentWorkflow())?.sub_progress?.at(-1)?.status).toBe('done')
   })
 })

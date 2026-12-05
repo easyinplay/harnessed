@@ -415,7 +415,15 @@ export async function adoptSlot(options: AdoptSlotOptions = {}): Promise<AdoptOu
       // timestamp would greet the destination's first turn with the >24h stale /
       // abandoned-run warning whenever the relay crosses a day boundary (which is
       // exactly when a weekly quota reset makes someone relay).
-      workflows[key] = { ...slot, updated_at: updatedAt }
+      workflows[key] = {
+        ...slot,
+        updated_at: updatedAt,
+        ...(slot.sub_progress && {
+          sub_progress: slot.sub_progress.map((entry) =>
+            entry.result_attempt ? { ...entry, result_attempt: null } : entry,
+          ),
+        }),
+      }
 
       const next: WorkflowStoreV1Type = { ...store, workflows }
       // D15 — carry `retro_meta` as the max; `intents` are single-turn breadcrumbs

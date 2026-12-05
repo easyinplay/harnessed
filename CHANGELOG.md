@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `harnessed checkpoint complete` no longer accepts a previous attempt's result after a subtask is reopened, retried, or handed to another host. Reissue `harnessed prompt` and use the newly issued result file; copying an old result into the new location or passing `--force` does not make it current.
+
 ## [5.0.16] - 2026-12-05
 
 ### Changed

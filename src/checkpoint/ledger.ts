@@ -258,7 +258,10 @@ export function markSub(
   const updated: SubProgressEntryType = { ...current, status }
   // G6 — count repeated failures of the same sub (drives detectLoop). Only the
   // ->failed transition bumps the counter; other transitions carry it forward.
-  if (status === 'failed') updated.fail_count = (current.fail_count ?? 0) + 1
+  if (status === 'failed') {
+    updated.fail_count = (current.fail_count ?? 0) + 1
+    if (current.result_attempt !== undefined) updated.result_attempt = null
+  }
   if (opts?.evidence !== undefined) updated.evidence = opts.evidence
   if (opts?.evidence_status !== undefined) updated.evidence_status = opts.evidence_status
   if (opts?.completion_claim !== undefined) updated.completion_claim = opts.completion_claim
@@ -342,6 +345,7 @@ export function reopenSub(
   next[idx] = {
     ...rest,
     status: 'pending',
+    result_attempt: null,
     fail_count: (current.fail_count ?? 0) + 1,
     reason,
   }

@@ -36,7 +36,14 @@ vi.mock('../../src/checkpoint/state.js', () => ({
   mutateSubProgress: vi.fn(async (fn: (e: Array<Record<string, unknown>>) => unknown) => {
     mockState.marked = fn(mockState.ledger) as Array<Record<string, unknown>>
   }),
-  mutateWorkflow: vi.fn(async () => undefined),
+  mutateWorkflow: vi.fn(
+    async (fn: Parameters<typeof import('../../src/checkpoint/state.js').mutateWorkflow>[0]) => {
+      const state = await readCurrentWorkflow()
+      if (!state) return
+      const next = await fn(state)
+      if (next !== state) mockState.marked = next.sub_progress ?? []
+    },
+  ),
   mutateStore: vi.fn(async () => undefined),
   readCurrentWorkflow: vi.fn(async () => ({
     schemaVersion: '1.0.0',
@@ -55,7 +62,7 @@ vi.mock('../../src/checkpoint/scale.js', () => ({
 }))
 
 import { completePhase } from '../../src/checkpoint/engineHook.js'
-import { mutateSubProgress } from '../../src/checkpoint/state.js'
+import { mutateWorkflow, readCurrentWorkflow } from '../../src/checkpoint/state.js'
 import { registerCheckpoint } from '../../src/cli/checkpoint.js'
 import { captureRunDeps, ExitError } from '../../src/platform/runDeps.js'
 
@@ -214,7 +221,7 @@ describe('checkpoint complete --wait — the timeout fails closed', () => {
       '--wait',
       '1',
     ])
-    expect(mutateSubProgress).not.toHaveBeenCalled()
+    expect(mutateWorkflow).not.toHaveBeenCalled()
     expect(completePhase).not.toHaveBeenCalled()
   })
 

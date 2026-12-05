@@ -42,7 +42,7 @@ vi.mock('../../src/checkpoint/tddBoundary.js', async () => {
 
 import { completePhase } from '../../src/checkpoint/engineHook.js'
 import { checkArtifacts } from '../../src/checkpoint/evidence.js'
-import { mutateSubProgress, readCurrentWorkflow } from '../../src/checkpoint/state.js'
+import { mutateWorkflow, readCurrentWorkflow } from '../../src/checkpoint/state.js'
 import { checkTddBoundary } from '../../src/checkpoint/tddBoundary.js'
 import { registerCheckpoint } from '../../src/cli/checkpoint.js'
 
@@ -103,6 +103,11 @@ beforeEach(() => {
   vi.mocked(checkArtifacts).mockResolvedValue({ status: 'none_declared', found: [], missing: [] })
   vi.mocked(checkTddBoundary).mockResolvedValue([])
   vi.mocked(readCurrentWorkflow).mockResolvedValue(null)
+  vi.mocked(mutateWorkflow).mockImplementation(async (transform, onMissing) => {
+    const state = await readCurrentWorkflow()
+    if (state) vi.mocked(readCurrentWorkflow).mockResolvedValue(await transform(state))
+    else await onMissing?.()
+  })
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -121,11 +126,7 @@ describe('D-1 — the completion promise is verified by `checkpoint complete`', 
     ])
     expect(code).toBe(0)
     // the ledger mutation carries the verdict (auditable, not just a log line)
-    const mutator = vi.mocked(mutateSubProgress).mock.calls[0]?.[0] as (e: unknown[]) => unknown[]
-    const after = mutator([{ sub: 'task-test', status: 'pending', gate_fired: true }]) as Array<{
-      completion_claim?: string
-    }>
-    expect(after[0]?.completion_claim).toBe('complete')
+    expect((await readCurrentWorkflow())?.sub_progress?.[0]?.completion_claim).toBe('complete')
   })
 
   it('a claim WITHOUT the promise is fail-closed: BLOCKED, exit 1, no completePhase', async () => {

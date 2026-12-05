@@ -17,6 +17,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Command } from 'commander'
 import { parse as parseYaml } from 'yaml'
+import { resultAttemptLine } from '../checkpoint/completionClaim.js'
 import { getLocale, type SupportedLocale } from '../i18n/index.js'
 import { resolveLocaleYaml } from '../i18n/localeYaml.js'
 import { checkSafeSegment } from '../manifest/lib/path-guard.js'
@@ -32,7 +33,12 @@ import {
   renderHostPrimitives,
   toHostId,
 } from './lib/hostPrimitives.js'
-import { resultArtifactPath } from './lib/resultArtifact.js'
+import {
+  newResultAttempt,
+  type ResultAttempt,
+  resultArtifactPath,
+  resultAttemptOwner,
+} from './lib/resultArtifact.js'
 import { renderRolePromptsForHost } from './lib/rolePromptHostRender.js'
 import { readUserLangPin } from './lib/userLangPin.js'
 
@@ -317,14 +323,17 @@ The main session will relay these to the user and re-spawn you with answers.
  * THIS session's results dir, which is machine- and session-specific and so
  * deliberately outside the byte-golden prompt surface (tests/cli/promptHostGolden).
  */
-function buildResultDeliverySection(resultFile: string): string {
+function buildResultDeliverySection(resultFile: string, attemptId?: string): string {
+  const attemptRule = attemptId
+    ? `\n- Include this exact standalone line: \`${resultAttemptLine(attemptId)}\`. Use \`--result-file\` with the path above for every \`checkpoint complete\` call.`
+    : ''
   return `
 ## Result delivery
 Write your final result to this exact absolute path:
 ${resultFile}
 
 Rules:
-- The file MUST contain your final result AND the verbatim line \`<promise>COMPLETE</promise>\`.
+- The file MUST contain your final result AND the verbatim line \`<promise>COMPLETE</promise>\`.${attemptRule}
 - The orchestrator reads THIS FILE as the completion signal. Do NOT rely on your final chat message being delivered — a background or re-parented agent's message may never arrive.
 - The file is polled while you write it: create the parent directory if it does not exist, then write the file in one shot (write a temp file next to it, then rename over it) — a half-written file reads as "not complete yet".
 - If you cannot write the file, say so explicitly in your final message and name the blocker. Never claim a completion you did not deliver.
@@ -390,6 +399,7 @@ export interface BuildPromptOptions {
    *  `## Result delivery` section is appended telling the sub to write its final
    *  result (plus the verbatim `<promise>COMPLETE</promise>` line) there. */
   resultFile?: string
+  resultAttemptId?: string
 }
 
 /**
@@ -429,7 +439,9 @@ export async function buildPromptText(
   const toolsSection = await buildToolsSection(sub, packageRoot, host)
   const disciplinesSection = await buildDisciplinesSection(sub, packageRoot, locale)
   const languageSection = await buildLanguageSection(packageRoot, host)
-  const resultDeliverySection = opts.resultFile ? buildResultDeliverySection(opts.resultFile) : ''
+  const resultDeliverySection = opts.resultFile
+    ? buildResultDeliverySection(opts.resultFile, opts.resultAttemptId)
+    : ''
 
   return {
     prompt: `${taskSection}${body}\n${toolsSection}${disciplinesSection}${PROTOCOLS}${resultDeliverySection}${languageSection}`,
@@ -465,7 +477,37 @@ export function registerPrompt(program: Command): void {
       // Phase 86 — the result artifact path is computed ONCE here and threaded into
       // the prompt body, so the text and the --json form carry the SAME path: the
       // sub writes to it, and the orchestrator polls that very file.
-      const resultFile = resultArtifactPath(sub, process.cwd())
+      const { mutateWorkflow, readCurrentWorkflow } = await import('../checkpoint/state.js')
+      let dispatch: ResultAttempt | undefined
+      const candidate = (await readCurrentWorkflow())?.sub_progress?.find((e) => e.sub === sub)
+      if (candidate?.status === 'pending' || candidate?.status === 'failed') {
+        // Git may be slow; prepare the candidate before taking the ledger lock.
+        const prepared = newResultAttempt(sub, candidate.fail_count ?? 0)
+        await mutateWorkflow((workflow) => {
+          const entries = workflow.sub_progress ?? []
+          const entry = entries.find((e) => e.sub === sub)
+          if (!entry || (entry.status !== 'pending' && entry.status !== 'failed')) return workflow
+          const owner = resultAttemptOwner()
+          const number = entry.fail_count ?? 0
+          const current = entry.result_attempt
+          if (entry.status === 'pending' && current?.owner === owner && current.number === number) {
+            dispatch = current
+            return workflow
+          }
+          const attempt = { ...prepared, number }
+          dispatch = attempt
+          return {
+            ...workflow,
+            status: workflow.status === 'complete' ? 'active' : workflow.status,
+            sub_progress: entries.map((e) =>
+              e === entry ? { ...e, status: 'pending', result_attempt: attempt } : e,
+            ),
+          }
+        })
+        if (!dispatch)
+          throw new Error(`checkpoint dispatch changed for ${sub}; rerun harnessed prompt`)
+      }
+      const resultFile = dispatch?.result_file ?? resultArtifactPath(sub)
 
       const {
         prompt: fullPrompt,
@@ -474,6 +516,7 @@ export function registerPrompt(program: Command): void {
       } = await buildPromptText(sub, packageRoot, {
         ...(typeof raw.task === 'string' ? { task: raw.task } : {}),
         resultFile,
+        ...(dispatch && { resultAttemptId: dispatch.id }),
       })
 
       if (raw.json) {

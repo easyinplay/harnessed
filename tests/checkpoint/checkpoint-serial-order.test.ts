@@ -23,7 +23,17 @@ vi.mock('../../src/checkpoint/evidence.js', () => ({
 
 vi.mock('../../src/checkpoint/state.js', () => ({
   mutateSubProgress: vi.fn(async () => undefined),
-  mutateWorkflow: vi.fn(async () => undefined),
+  mutateWorkflow: vi.fn(
+    async (
+      ...[transform, onMissing]: Parameters<
+        typeof import('../../src/checkpoint/state.js').mutateWorkflow
+      >
+    ) => {
+      const current = await readCurrentWorkflow()
+      if (current) await transform(current)
+      else await onMissing?.()
+    },
+  ),
   mutateStore: vi.fn(async () => undefined),
   readCurrentWorkflow: vi.fn(async () => null),
   writeCurrentWorkflow: vi.fn(async () => undefined),
@@ -171,21 +181,12 @@ describe('checkpoint complete/fail — serial-order guard (4.26.0 A3)', () => {
     expect(completePhase).toHaveBeenCalledTimes(1)
   })
 
-  it('fail-soft: a guard-internal error warns and proceeds (runtime fault, not config)', async () => {
-    vi.mocked(readCurrentWorkflow)
-      .mockRejectedValueOnce(new Error('state store unreadable'))
-      .mockResolvedValue(verifyWf('pending'))
+  it('fails closed when the ledger cannot establish whether the claim is managed', async () => {
+    vi.mocked(readCurrentWorkflow).mockRejectedValueOnce(new Error('state store unreadable'))
     const { code, stderr } = await runCli(['checkpoint', 'complete', 'code-review'])
-    expect(code).toBe(0)
-    expect(completePhase).toHaveBeenCalledTimes(1)
-    // T2.7 renamed this warning from 'serial-order guard skipped'. The try/catch it
-    // comes from used to wrap read + `findSerialBlockers`; it now wraps the ledger READ
-    // only, and that one read feeds two consumers (the serial-order guard and the
-    // loop-damping state). So the narrower text is the accurate one: a read fault
-    // degrades both, not just the guard. No fail-soft coverage was lost —
-    // `findSerialBlockers` (src/checkpoint/ledger.ts:142) is a total function over the
-    // array this returns, so it has no throwing branch to protect.
-    expect(stderr).toContain('ledger read skipped')
+    expect(code).toBe(1)
+    expect(completePhase).not.toHaveBeenCalled()
+    expect(stderr).toContain('could not read ledger')
   })
 })
 

@@ -123,7 +123,7 @@ const seed = (entries: SubProgressEntryType[], status: 'active' | 'complete' = '
   })
   vi.mocked(mutateWorkflow).mockImplementation(async (fn) => {
     if (!record) return
-    record = fn(structuredClone(record))
+    record = await fn(structuredClone(record))
     sync()
   })
 }

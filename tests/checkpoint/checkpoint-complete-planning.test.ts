@@ -25,7 +25,9 @@ vi.mock('../../src/checkpoint/evidence.js', () => ({
 
 vi.mock('../../src/checkpoint/state.js', () => ({
   mutateSubProgress: vi.fn(async () => undefined),
-  mutateWorkflow: vi.fn(async () => undefined),
+  mutateWorkflow: vi.fn(async (_transform: unknown, onMissing?: () => Promise<void>) => {
+    await onMissing?.()
+  }),
   readCurrentWorkflow: vi.fn(async () => null),
   writeCurrentWorkflow: vi.fn(async () => undefined),
 }))

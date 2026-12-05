@@ -13,14 +13,30 @@
 // platform) AND the destination state root via HARNESSED_ROOT_OVERRIDE. Both are
 // required — see the header of tests/checkpoint/adoptSlot.test.ts.
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Command } from 'commander'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ownerPath } from '../../src/checkpoint/ownerPath.js'
 import type { CurrentWorkflowV1Type } from '../../src/checkpoint/schema/currentWorkflow.v1.js'
+import { readCurrentWorkflow } from '../../src/checkpoint/state.js'
 import { repoKey, type WorkflowStoreV1Type } from '../../src/checkpoint/workflowStore.js'
-import { registerCheckpoint, runCheckpointAdopt } from '../../src/cli/checkpoint.js'
+import {
+  registerCheckpoint,
+  runCheckpointAdopt,
+  runCheckpointComplete,
+} from '../../src/cli/checkpoint.js'
+import { registerPrompt } from '../../src/cli/prompt.js'
 import { captureRunDeps, ExitError } from '../../src/platform/runDeps.js'
 import { SCHEMA_VERSIONS } from '../../src/types/schemaVersion.js'
 
@@ -110,6 +126,244 @@ async function adopt(from?: string): Promise<Captured> {
   }
   return { code, out: stdout.join('\n'), err: stderr.join('\n') }
 }
+
+async function checkpointCli(...args: string[]) {
+  const program = new Command().exitOverride()
+  registerCheckpoint(program)
+  registerPrompt(program)
+  const out = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const exit = vi.spyOn(process, 'exit').mockImplementation((code) => {
+    throw new ExitError(Number(code))
+  })
+  try {
+    await program.parseAsync(['node', 'harnessed', ...args])
+    return { code: 0, out: out.mock.calls.flat().join('\n') }
+  } catch (e) {
+    if (!(e instanceof ExitError)) throw e
+    return { code: e.code, out: out.mock.calls.flat().join('\n') }
+  } finally {
+    out.mockRestore()
+    exit.mockRestore()
+  }
+}
+
+const sub = 'task-code'
+const commit = () => git('commit', '--allow-empty', '-m', 'fixture commit')
+const git = (...args: string[]) =>
+  execFileSync(
+    'git',
+    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+    { cwd: repo, stdio: 'pipe' },
+  )
+const currentEntry = async () => (await readCurrentWorkflow())?.sub_progress?.[0]
+const checkpointPath = () => ownerPath('checkpoints', [`${sub}.json`])
+const completeArgs = (file: string, ...extra: string[]) => [
+  'checkpoint',
+  'complete',
+  sub,
+  '--result-file',
+  file,
+  ...extra,
+]
+const reopen = () => checkpointCli('checkpoint', 'reopen', sub, '--reason', 'rework')
+
+function seedAttempt(root = destRoot) {
+  writeStore(root, {
+    workflows: {
+      [key]: envelope('phase-test', {
+        sub_progress: [{ sub, status: 'pending', gate_fired: true }],
+      }),
+    },
+  })
+}
+
+async function dispatch(cli = checkpointCli) {
+  const response = await cli('prompt', sub, '--json')
+  expect(response.code).toBe(0)
+  const parsed = JSON.parse(response.out) as { result_file: string; prompt: string }
+  const token = parsed.prompt.match(/Checkpoint-Attempt: [0-9a-f-]{36}/)?.[0]
+  expect(parsed.prompt).toContain(parsed.result_file)
+  expect(token).toBe(`Checkpoint-Attempt: ${(await currentEntry())?.result_attempt?.id}`)
+  return { file: parsed.result_file, contents: `${token}\n<promise>COMPLETE</promise>\n` }
+}
+
+function writeResult(result: Awaited<ReturnType<typeof dispatch>>) {
+  mkdirSync(dirname(result.file), { recursive: true })
+  writeFileSync(result.file, result.contents)
+}
+
+it('keeps the reopened task pending when the first prompt result is replayed', async () => {
+  git('init', '--quiet')
+  seedAttempt()
+  const old = await dispatch()
+  expect((await currentEntry())?.result_attempt?.git_head).toBeNull()
+  expect(await dispatch()).toEqual(old)
+  writeResult(old)
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(0)
+  const receipt = readFileSync(checkpointPath(), 'utf8')
+  const acceptedRun = await readCurrentWorkflow()
+  expect((await checkpointCli(...completeArgs(old.file, '--summary', 'do not replace'))).code).toBe(
+    0,
+  )
+  expect(readFileSync(checkpointPath(), 'utf8')).toBe(receipt)
+  expect(await readCurrentWorkflow()).toEqual(acceptedRun)
+  writeResult({ ...old, contents: `${old.contents}modified\n` })
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+  writeResult(old)
+
+  expect((await reopen()).code).toBe(0)
+  expect((await checkpointCli(...completeArgs(old.file))).code).toBe(1)
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+  expect((await currentEntry())?.status).toBe('pending')
+  expect(readFileSync(checkpointPath(), 'utf8')).toBe(receipt)
+  const fresh = await dispatch()
+  expect(fresh.file).not.toBe(old.file)
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+  copyFileSync(old.file, fresh.file)
+  expect((await checkpointCli(...completeArgs(fresh.file, '--force'))).code).toBe(1)
+  for (const args of [[], ['--result', '<promise>COMPLETE</promise>']]) {
+    expect((await checkpointCli('checkpoint', 'complete', sub, '--force', ...args)).code).toBe(1)
+  }
+  expect((await currentEntry())?.status).toBe('pending')
+  writeResult(fresh)
+  // A current token copied to the wrong path is not sufficient either.
+  writeResult({ ...fresh, file: old.file })
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+  const nested = join(repo, 'nested')
+  mkdirSync(nested)
+  process.chdir(nested)
+  expect(await dispatch()).toEqual(fresh)
+  expect((await checkpointCli(...completeArgs(fresh.file, '--force'))).code).toBe(0)
+  expect((await currentEntry())?.status).toBe('done')
+})
+
+it('blocks an in-flight wait across fail and reissue without replacing the failure checkpoint', async () => {
+  git('init', '--quiet')
+  seedAttempt()
+  const old = await dispatch()
+  const { deps } = captureRunDeps()
+  const waiting = new Promise<void>((resolve) => {
+    deps.log = () => resolve()
+  })
+  const completing = runCheckpointComplete(
+    sub,
+    { resultFile: old.file, wait: 5, waitPollMs: 20, force: true },
+    deps,
+  ).catch((error: unknown) => {
+    if (!(error instanceof ExitError)) throw error
+    return error.code
+  })
+  await waiting
+  expect((await checkpointCli('checkpoint', 'fail', sub)).code).toBe(1)
+  expect((await currentEntry())?.status).toBe('failed')
+  const failure = readFileSync(checkpointPath(), 'utf8')
+  const fresh = await dispatch()
+  expect(fresh.file).not.toBe(old.file)
+  writeResult(old)
+  expect(await completing).toBe(1)
+  expect((await currentEntry())?.status).toBe('pending')
+  expect(readFileSync(checkpointPath(), 'utf8')).toBe(failure)
+})
+
+it('rejects unrelated history and accepts a descendant of the dispatch commit', async () => {
+  git('init', '--quiet')
+  commit()
+  const baseline = git('rev-parse', 'HEAD').toString().trim()
+  seedAttempt()
+  const result = await dispatch()
+  writeResult(result)
+  git('checkout', '--orphan', 'unrelated')
+  git('commit', '--allow-empty', '-m', 'unrelated commit')
+  expect((await checkpointCli(...completeArgs(result.file, '--force'))).code).toBe(1)
+  expect((await currentEntry())?.status).toBe('pending')
+  git('checkout', '--detach', baseline)
+  git('commit', '--allow-empty', '-m', 'descendant commit')
+  expect((await checkpointCli(...completeArgs(result.file, '--force'))).code).toBe(0)
+})
+
+it('blocks old managed results after starting a new run, but keeps unarmed manual completion', async () => {
+  git('init', '--quiet')
+  seedAttempt()
+  const previous = await dispatch()
+  writeResult(previous)
+  expect(
+    (
+      await checkpointCli(
+        'checkpoint',
+        'start',
+        'phase-test',
+        '--plan',
+        JSON.stringify({ fire: [{ sub }] }),
+      )
+    ).code,
+  ).toBe(0)
+  expect((await checkpointCli(...completeArgs(previous.file, '--force'))).code).toBe(1)
+  const renamed = { ...previous, file: join(repo, 'manual.md') }
+  writeResult(renamed)
+  expect((await checkpointCli(...completeArgs(renamed.file, '--force'))).code).toBe(1)
+  expect((await currentEntry())?.status).toBe('pending')
+  expect(
+    (
+      await checkpointCli(
+        'checkpoint',
+        'complete',
+        sub,
+        '--result',
+        '<promise>COMPLETE</promise>',
+        '--force',
+      )
+    ).code,
+  ).toBe(0)
+})
+
+it('requires a fresh dispatch after adoption by a new host and slot', async () => {
+  git('init', '--quiet')
+  vi.stubEnv('HARNESSED_PLATFORM', 'claude')
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', srcRoot)
+  seedAttempt(srcRoot)
+  const old = await dispatch()
+  writeResult(old)
+  vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', destRoot)
+  vi.stubEnv('CODEX_SESSION_ID', 'destination-slot')
+  expect((await adopt('claude')).code).toBe(0)
+  expect((await checkpointCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+  expect((await currentEntry())?.status).toBe('pending')
+  const fresh = await dispatch()
+  expect(fresh.file).not.toBe(old.file)
+  writeResult(fresh)
+  expect((await checkpointCli(...completeArgs(fresh.file, '--force'))).code).toBe(0)
+})
+
+const builtCliEntry = process.env.HARNESSED_CHECKPOINT_SMOKE_ENTRY
+it.skipIf(!builtCliEntry)(
+  'built CLI rejects a reopened attempt result and accepts the new result',
+  async () => {
+    const builtCli: typeof checkpointCli = async (...args) => {
+      const run = spawnSync(process.execPath, [builtCliEntry as string, ...args], {
+        cwd: repo,
+        encoding: 'utf8',
+      })
+      if (run.error) throw run.error
+      return { code: run.status ?? -1, out: run.stdout }
+    }
+    git('init', '--quiet')
+    commit()
+    seedAttempt()
+    const old = await dispatch(builtCli)
+    writeResult(old)
+    writeFileSync(join(repo, 'progress.md'), 'Fixture evidence for checkpoint complete.\n')
+    expect((await builtCli(...completeArgs(old.file))).code).toBe(0)
+    expect((await builtCli('checkpoint', 'reopen', sub, '--reason', 'rework')).code).toBe(0)
+    expect((await builtCli(...completeArgs(old.file))).code).toBe(1)
+    expect((await builtCli(...completeArgs(old.file, '--force'))).code).toBe(1)
+    expect((await currentEntry())?.status).toBe('pending')
+    const fresh = await dispatch(builtCli)
+    writeResult(fresh)
+    expect((await builtCli(...completeArgs(fresh.file))).code).toBe(0)
+    expect((await currentEntry())?.status).toBe('done')
+  },
+)
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 

@@ -5,7 +5,7 @@
 // so breakLoop's loop signal is never summarized away (the placeholder that
 // preceded this lost that signal — see _rogue-impl-reference F1).
 
-import type { SubProgressEntryType } from './schema/currentWorkflow.v1.js'
+import type { CurrentWorkflowV1Type, SubProgressEntryType } from './schema/currentWorkflow.v1.js'
 import { mutateWorkflow, readCurrentWorkflow } from './state.js'
 
 export const DEFAULT_THRESHOLD_PCT = 75
@@ -50,7 +50,8 @@ function estTokens(x: unknown): number {
  *  fail_count>0 entries are preserved unconditionally so breakLoop (G6) keeps
  *  seeing the loop — even when the entry's status is 'done'. */
 function isEvictable(e: SubProgressEntryType): boolean {
-  if ((e.fail_count ?? 0) > 0) return false
+  // Retain managed receipts for idempotent completion and future reopen.
+  if ((e.fail_count ?? 0) > 0 || e.result_attempt !== undefined) return false
   return e.status === 'done' || e.status === 'skipped' || e.status === 'rejected'
 }
 
@@ -97,7 +98,9 @@ function mergeCounts(
 /** Read current-workflow.json, evict resolved ledger entries, write back the kept
  *  ledger + a cumulative compacted_summary. No-op (no write) when there is no
  *  active workflow or nothing is evictable. */
-export async function compactWorkflow(): Promise<CompactWorkflowResult> {
+export async function compactWorkflow(
+  condition?: (s: CurrentWorkflowV1Type) => boolean,
+): Promise<CompactWorkflowResult> {
   const wf = await readCurrentWorkflow()
   if (!wf) {
     return {
@@ -119,8 +122,9 @@ export async function compactWorkflow(): Promise<CompactWorkflowResult> {
   const probe = compactLedger(wf.sub_progress ?? [])
   if (probe.evicted === 0) return { ...probe, phase: wf.phase }
 
-  let result: CompactWorkflowResult = { ...probe, phase: wf.phase }
+  let result: CompactWorkflowResult = { ...probe, evicted: 0, phase: wf.phase }
   await mutateWorkflow((cur) => {
+    if (condition && !condition(cur)) return cur
     const r = compactLedger(cur.sub_progress ?? [])
     result = { ...r, phase: cur.phase }
     if (r.evicted === 0) return cur
