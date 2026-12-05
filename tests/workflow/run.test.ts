@@ -58,6 +58,7 @@ vi.mock('../../src/checkpoint/engineHook.js', () => ({
 }))
 vi.mock('../../src/checkpoint/state.js', () => ({
   pause: () => pauseMock(),
+  readCurrentWorkflow: async () => null,
 }))
 vi.mock('../../src/workflow/loadPhases.js', () => ({
   loadPhases: (yamlPath: string, vars: Record<string, string>) => loadPhasesMock(yamlPath, vars),

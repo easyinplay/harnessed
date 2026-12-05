@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve as pathResolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { activatePhase, completePhase } from '../checkpoint/engineHook.js'
-import { pause as statePause } from '../checkpoint/state.js'
+import { readCurrentWorkflow, pause as statePause } from '../checkpoint/state.js'
 // v16.0 Phase 65 T8 — the ONE upward import in this module. `{{ host.* }}` is a
 // cross-surface render mechanism that already lives in src/cli/lib (beside the two
 // install-time renderers); relocating it to the workflow layer would have to move
@@ -492,6 +492,9 @@ export async function runWorkflow(
   vars: Record<string, string>,
   opts: RunWorkflowOpts = {},
 ): Promise<WorkflowRunResult> {
+  if ((await readCurrentWorkflow(true))?.handoff_authority) {
+    throw new Error('headless execution is not supported for a handoff-ready run')
+  }
   const parsed = loadPhases(yamlPath, vars)
   // packageRoot fallback: infer from yaml's parent-of-parent (cwd-swap safe).
   const yamlDir = dirname(pathResolve(yamlPath))

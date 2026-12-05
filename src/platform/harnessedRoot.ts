@@ -39,6 +39,7 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { captureHostInstallContext, type HostInstallContext } from './hostInstallContext.js'
 import { detectPlatform } from './platform.js'
+import { shareVolume } from './volumeIdentity.js'
 
 /**
  * Return the homedir-rooted harness state root, co-located under Claude Code's
@@ -133,12 +134,17 @@ function renameLegacyRoot(source: string, target: string): boolean {
  * nonempty value — the override redirects the caller's state root but not
  * `context.userHome`, so migrating would still mutate the real/native home.
  */
+export function legacyMigrationRoot(context: HostInstallContext): string | undefined {
+  if (process.env.HARNESSED_ROOT_OVERRIDE) return undefined
+  return join(context.userHome, '.harnessed')
+}
+
 export function migrateLegacyHarnessedRoot(
   context: HostInstallContext = captureHostInstallContext(),
+  missingTargetOnly = false,
 ): void {
-  const override = process.env.HARNESSED_ROOT_OVERRIDE
-  if (override !== undefined && override !== '') return
-  const legacyRoot = join(context.userHome, '.harnessed')
+  const legacyRoot = legacyMigrationRoot(context)
+  if (!legacyRoot) return
   const newRoot = context.platform.stateRoot
   const targetParent = dirname(newRoot)
 
@@ -150,6 +156,20 @@ export function migrateLegacyHarnessedRoot(
     if (!renameLegacyRoot(legacyRoot, newRoot)) return
     console.error(
       `[harnessed] migrated legacy state directory ${legacyRoot} → ${newRoot} (v3.0.3 path change)`,
+    )
+    return
+  }
+
+  if (missingTargetOnly) return
+
+  // Phase 91 — both exist across DIFFERENT volumes: this is not a reappeared
+  // duplicate but the retained remnant of a cross-device (EXDEV) import refusal
+  // — the rename into the new root can never succeed, so the legacy data stays
+  // stranded at its original path either way. Moving it to the bak sibling
+  // would only relabel the stranded copy; keep the original path instead.
+  if (!shareVolume(legacyRoot, newRoot)) {
+    console.error(
+      `[harnessed] WARN: legacy state directory ${legacyRoot} is on a different volume than ${newRoot} and cannot be imported by rename; leaving legacy data in place — copy it manually if you need it`,
     )
     return
   }

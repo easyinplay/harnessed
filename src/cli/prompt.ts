@@ -18,6 +18,7 @@ import { resolve } from 'node:path'
 import type { Command } from 'commander'
 import { parse as parseYaml } from 'yaml'
 import { resultAttemptLine } from '../checkpoint/completionClaim.js'
+import type { CurrentWorkflowV1Type } from '../checkpoint/schema/currentWorkflow.v1.js'
 import { getLocale, type SupportedLocale } from '../i18n/index.js'
 import { resolveLocaleYaml } from '../i18n/localeYaml.js'
 import { checkSafeSegment } from '../manifest/lib/path-guard.js'
@@ -473,17 +474,34 @@ export function registerPrompt(program: Command): void {
         process.exit(2)
         return
       }
+      const { mutateWorkflow, readCurrentWorkflow, withWorkflowEffects } = await import(
+        '../checkpoint/state.js'
+      )
+      const workflow = await readCurrentWorkflow(true)
+      const sameRun = (current: CurrentWorkflowV1Type | null) =>
+        current !== null &&
+        current.started_at === workflow?.started_at &&
+        current.phase === workflow.phase &&
+        current.handoff_authority?.run_id === workflow.handoff_authority?.run_id
+      const dispatchChanged = () =>
+        new Error(`checkpoint dispatch changed for ${sub}; rerun harnessed prompt`)
       const packageRoot = getAssetsRoot()
       // Phase 86 — the result artifact path is computed ONCE here and threaded into
       // the prompt body, so the text and the --json form carry the SAME path: the
       // sub writes to it, and the orchestrator polls that very file.
-      const { mutateWorkflow, readCurrentWorkflow } = await import('../checkpoint/state.js')
       let dispatch: ResultAttempt | undefined
-      const candidate = (await readCurrentWorkflow())?.sub_progress?.find((e) => e.sub === sub)
+      const candidate = workflow?.sub_progress?.find((e) => e.sub === sub)
+      if (
+        workflow?.handoff_authority &&
+        candidate?.status !== 'pending' &&
+        candidate?.status !== 'failed'
+      )
+        throw new Error('handoff-ready workflow requires a managed dispatch')
       if (candidate?.status === 'pending' || candidate?.status === 'failed') {
         // Git may be slow; prepare the candidate before taking the ledger lock.
         const prepared = newResultAttempt(sub, candidate.fail_count ?? 0)
         await mutateWorkflow((workflow) => {
+          if (!sameRun(workflow)) throw dispatchChanged()
           const entries = workflow.sub_progress ?? []
           const entry = entries.find((e) => e.sub === sub)
           if (!entry || (entry.status !== 'pending' && entry.status !== 'failed')) return workflow
@@ -504,8 +522,7 @@ export function registerPrompt(program: Command): void {
             ),
           }
         })
-        if (!dispatch)
-          throw new Error(`checkpoint dispatch changed for ${sub}; rerun harnessed prompt`)
+        if (!dispatch) throw dispatchChanged()
       }
       const resultFile = dispatch?.result_file ?? resultArtifactPath(sub)
 
@@ -519,21 +536,37 @@ export function registerPrompt(program: Command): void {
         ...(dispatch && { resultAttemptId: dispatch.id }),
       })
 
-      if (raw.json) {
-        const maxIterations = await resolveMaxIterations(sub, packageRoot)
-        console.log(
-          JSON.stringify({
+      const output = raw.json
+        ? JSON.stringify({
             prompt: fullPrompt,
-            max_iterations: maxIterations,
+            max_iterations: await resolveMaxIterations(sub, packageRoot),
             model,
             specialist,
             result_file: resultFile,
-          }),
-        )
-        process.exit(0)
+          })
+        : fullPrompt
+      const issued = dispatch
+      if (issued) {
+        await withWorkflowEffects((current) => {
+          const entry = current?.sub_progress?.find((e) => e.sub === sub)
+          const attempt = entry?.result_attempt
+          if (
+            !sameRun(current) ||
+            entry?.status !== 'pending' ||
+            attempt?.id !== issued.id ||
+            attempt.owner !== issued.owner ||
+            attempt.number !== issued.number ||
+            attempt.result_file !== issued.result_file ||
+            attempt.git_head !== issued.git_head
+          )
+            throw dispatchChanged()
+          // Linearize at the stdout call under the lock. Freeze cannot revoke
+          // output already issued; rendering above never includes the lock.
+          console.log(output)
+        })
+      } else {
+        console.log(output)
       }
-
-      console.log(fullPrompt)
       process.exit(0)
     })
 }

@@ -101,7 +101,7 @@ function mergeCounts(
 export async function compactWorkflow(
   condition?: (s: CurrentWorkflowV1Type) => boolean,
 ): Promise<CompactWorkflowResult> {
-  const wf = await readCurrentWorkflow()
+  const wf = await readCurrentWorkflow(true)
   if (!wf) {
     return {
       kept: [],

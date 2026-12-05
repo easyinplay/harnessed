@@ -51,7 +51,7 @@ function installExitSpy(): void {
 beforeEach(() => {
   resetSigintTrap()
   writeCheckpointMock.mockReset()
-  pauseMock.mockReset().mockResolvedValue(undefined)
+  pauseMock.mockReset().mockImplementation(async (publish: () => void) => publish())
   // Remove pre-existing SIGINT listeners to isolate (avoid double-fire from prior test register).
   process.removeAllListeners('SIGINT')
   process.on('unhandledRejection', swallowExitErrorUnhandled)

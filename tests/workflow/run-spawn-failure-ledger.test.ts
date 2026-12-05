@@ -35,6 +35,7 @@ vi.mock('../../src/checkpoint/engineHook.js', () => ({
 }))
 vi.mock('../../src/checkpoint/state.js', () => ({
   pause: async () => {},
+  readCurrentWorkflow: async () => null,
   mutateSubProgress: (fn: unknown) => mutateSubProgressMock(fn),
 }))
 vi.mock('../../src/workflow/governance.js', () => ({ isVetoed: async () => false }))

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-06
+
+### Added
+
+- New workflows can opt in to same-machine handoff between Claude Code and Codex with `harnessed checkpoint start <master> --plan <json> --handoff-ready`. The source freezes with `harnessed checkpoint handoff --to <host>`; the receiver claims the transfer with `harnessed checkpoint adopt --from <host> --transfer-id <id>` and resumes with `harnessed status --recover`. Only one receiving session can claim a transfer, and retrying from that session does not overwrite newer progress. Both hosts need a compatible version; ordinary `adopt` remains a copy for runs that did not opt in. See the [handoff runbook](docs/checkpoint-handoff.md).
+
 ### Fixed
 
 - `harnessed checkpoint complete` no longer accepts a previous attempt's result after a subtask is reopened, retried, or handed to another host. Reissue `harnessed prompt` and use the newly issued result file; copying an old result into the new location or passing `--force` does not make it current.

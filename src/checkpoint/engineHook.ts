@@ -11,7 +11,11 @@
 import { SCHEMA_VERSIONS } from '../types/schemaVersion.js'
 import { hasLegacyFailedTask } from './failure.js'
 import { ownerPath } from './ownerPath.js'
-import { activate as stateActivate, complete as stateComplete } from './state.js'
+import {
+  activate as stateActivate,
+  complete as stateComplete,
+  withWorkflowEffects,
+} from './state.js'
 import { writeCheckpoint } from './template.js'
 
 export interface EngineCheckpointHookCtx {
@@ -41,6 +45,17 @@ export async function activatePhase(phaseId: string): Promise<{ checkpointPath: 
  *  Lock acquired transitively via stateComplete → writeCurrentWorkflow
  *  (sister W-01 PLAN-CHECK resolve Path A: state.ts self-locks; no double-lock). */
 export async function completePhase(ctx: EngineCheckpointHookCtx): Promise<void> {
+  // CLI leaf completion and failure already own the workflow lock.
+  // v5.0 Spec 1 — only flip workflow status when this completion finishes the
+  // whole chain. transitionWorkflowComplete defaults to true (engine.ts path);
+  // checkpoint.ts passes false while the ledger still has pending subs (and on
+  // fail) so the workflow stays 'active'.
+  const publish = () => publishPhaseCheckpoint(ctx)
+  if (ctx.transitionWorkflowComplete === false) await withWorkflowEffects(publish)
+  else await stateComplete(publish)
+}
+
+function publishPhaseCheckpoint(ctx: EngineCheckpointHookCtx): void {
   if (ctx.phaseId === 'unknown') {
     console.error(
       `[harnessed] WARN engineHook: phaseId="unknown" — checkpoint paths fall back to ${ownerPath('checkpoints', ['unknown.json'])} (Karpathy fail-loud non-blocking; W-04 mitigation)`,
@@ -58,11 +73,4 @@ export async function completePhase(ctx: EngineCheckpointHookCtx): Promise<void>
     timestamp: new Date().toISOString(),
     archive_path: `${ownerPath('archive', [`phase-${ctx.phaseId}`])}/`,
   })
-  // v5.0 Spec 1 — only flip workflow status when this completion finishes the
-  // whole chain. transitionWorkflowComplete defaults to true (engine.ts path);
-  // checkpoint.ts passes false while the ledger still has pending subs (and on
-  // fail) so the workflow stays 'active'.
-  if (ctx.transitionWorkflowComplete !== false) {
-    await stateComplete()
-  }
 }

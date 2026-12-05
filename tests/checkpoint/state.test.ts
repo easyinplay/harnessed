@@ -13,7 +13,7 @@ const mkdirCalls: string[] = []
 vi.mock('node:fs/promises', () => ({
   readFile: async (p: string) => {
     const v = fsState.get(p)
-    if (v === undefined) throw new Error(`ENOENT: ${p}`)
+    if (v === undefined) throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' })
     return v
   },
   writeFile: async (p: string, data: string) => void fsState.set(p, data),

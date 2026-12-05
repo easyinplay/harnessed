@@ -47,7 +47,7 @@ import type { Command } from 'commander'
 import type { AdoptRefusal, AdoptSuccess } from '../checkpoint/adoptSlot.js'
 import { type ClaimInput, verifyCompletionClaim } from '../checkpoint/completionClaim.js'
 import type { CurrentWorkflowV1Type } from '../checkpoint/schema/currentWorkflow.v1.js'
-import { checkPathSafe } from '../manifest/lib/path-guard.js'
+import { checkPathSafe, checkSafeSegment } from '../manifest/lib/path-guard.js'
 import {
   HOST_IDS,
   type HostResolutionReason,
@@ -62,7 +62,7 @@ import {
 
 // `adopt` (Phase 67 T6) is the one action with no `<sub>` positional — it acts on
 // THIS repo's slot, not on a named sub-workflow.
-const ACTIONS = ['start', 'complete', 'fail', 'reopen', 'intent', 'adopt'] as const
+const ACTIONS = ['start', 'complete', 'fail', 'reopen', 'intent', 'adopt', 'handoff'] as const
 type Action = (typeof ACTIONS)[number]
 
 function isAction(a: string): a is Action {
@@ -199,6 +199,7 @@ function enforceSerialOrder(
 export interface CheckpointStartOpts {
   summary?: string
   plan?: string
+  handoffReady?: boolean
 }
 
 export interface CheckpointCompleteOpts {
@@ -295,6 +296,38 @@ export async function runCheckpointStart(
   opts: CheckpointStartOpts,
   deps: RunDeps = defaultRunDeps,
 ): Promise<void> {
+  if (opts.handoffReady) {
+    try {
+      checkSafeSegment(sub)
+      const { seedLedger } = await import('../checkpoint/ledger.js')
+      const plan = await parsePlan(opts.plan).catch(() => null)
+      if (!plan || (plan.master !== undefined && plan.master !== sub)) {
+        throw new Error('--handoff-ready requires a valid --plan for this master')
+      }
+      let ledger: ReturnType<typeof seedLedger>
+      try {
+        ledger = seedLedger(plan)
+        for (const entry of ledger) checkSafeSegment(entry.sub)
+      } catch {
+        throw new Error('--handoff-ready requires a valid --plan ledger')
+      }
+      const { enrollHandoffRun } = await import('../checkpoint/state.js')
+      const path = await enrollHandoffRun(sub, ledger)
+      deps.log(`[harnessed] checkpoint started: ${sub} → ${path}`)
+    } catch (error) {
+      deps.error(
+        `[harnessed] checkpoint start refused: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      deps.exit(1)
+      return
+    }
+    deps.exit(0)
+    return
+  }
+  const { readCurrentWorkflow } = await import('../checkpoint/state.js')
+  if ((await readCurrentWorkflow(true))?.handoff_authority) {
+    throw new Error('cannot replace a --handoff-ready workflow run')
+  }
   const { activatePhase } = await import('../checkpoint/engineHook.js')
   // 4.22.1 — step-0 skeleton nudge (dogfood: the model skipped the /auto
   // step-0 skeleton; the complete-side planning-sync gate blocked correctly
@@ -346,10 +379,11 @@ export async function runCheckpointStart(
     if (det.active) {
       const ge = await import('./lib/guard-exemption.js')
       const isTty = process.stdin.isTTY === true && process.stdout.isTTY === true
+      const { withWorkflowEffects } = await import('../checkpoint/state.js')
       const flowResult = await ge.runExemptionFlow({
         probe: () => ge.probeExemptCapability(),
         readEnvValue: () => ge.readCurrentEnvValue(),
-        merge: (value) => ge.applyEnvExemption(value),
+        merge: (value) => withWorkflowEffects(() => ge.applyEnvExemption(value)),
         print: (line) => deps.error(line),
         ...(isTty
           ? {
@@ -444,7 +478,7 @@ export async function runCheckpointComplete(
   const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
   let before: CurrentWorkflowV1Type | null
   try {
-    before = await readCurrentWorkflow()
+    before = await readCurrentWorkflow(true)
   } catch (e) {
     deps.error(
       `[harnessed] checkpoint complete BLOCKED: could not read ledger: ${(e as Error).message}`,
@@ -467,6 +501,7 @@ export async function runCheckpointComplete(
   }
   if (
     attempt === null ||
+    (before?.handoff_authority && !attempt) ||
     (!attempt &&
       ((entry?.fail_count ?? 0) > 0 ||
         (opts.resultFile && isManagedResultPath(opts.resultFile)))) ||
@@ -737,7 +772,7 @@ export async function runCheckpointComplete(
   // Background + first-time-only + silent-when-absent; see codegraphInit.ts for the
   // full contract. Wrapped fail-soft on top of the module's own internal fail-soft:
   // a bootstrap must never delay, block, or fail a legitimate completion.
-  if (allResolved && afterMark?.phase === 'task') {
+  if (allResolved && afterMark?.phase === 'task' && !afterMark.handoff_authority) {
     try {
       const { maybeInitCodeGraph } = await import('../checkpoint/codegraphInit.js')
       maybeInitCodeGraph({ note: (m) => deps.error(m) })
@@ -753,7 +788,11 @@ export async function runCheckpointComplete(
   // are not lost. No-op for a clean ledger (D4).
   if (allResolved && afterMark) {
     const { captureWorkflowLearnings } = await import('../checkpoint/learnings.js')
-    const captured = await captureWorkflowLearnings(afterMark.sub_progress ?? [], sub)
+    const entries = afterMark.sub_progress ?? []
+    const capture = () => captureWorkflowLearnings(entries, sub)
+    const captured = afterMark.handoff_authority
+      ? await (await import('../checkpoint/state.js')).withWorkflowEffects(capture)
+      : await capture()
     if (captured > 0) {
       deps.log(`[harnessed] captured ${captured} learning(s) → .planning/LEARNINGS.md`)
     }
@@ -854,9 +893,14 @@ export async function runCheckpointFail(
   // 4.26.0 (A3) — same serial-order guard: failing a serial successor while
   // its predecessor is still pending is the same sequence jump.
   const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
-  const before = await readCurrentWorkflow()
+  const before = await readCurrentWorkflow(true)
   const preLedger = before?.sub_progress ?? []
   const entry = preLedger.find((e) => e.sub === sub)
+  if (before?.handoff_authority && !(entry?.status === 'pending' && entry.result_attempt)) {
+    deps.error(`[harnessed] checkpoint fail BLOCKED: ${sub}: dispatch with harnessed prompt first`)
+    deps.exit(1)
+    return
+  }
   if (!enforceSerialOrder('fail', sub, findSerialBlockers(preLedger, sub), opts.force, deps)) {
     deps.exit(1)
     return
@@ -1011,7 +1055,7 @@ export async function runCheckpointReopen(
   }
 
   const { readCurrentWorkflow, mutateWorkflow } = await import('../checkpoint/state.js')
-  const wf = await readCurrentWorkflow()
+  const wf = await readCurrentWorkflow(true)
   if (!wf) {
     deps.error('[harnessed] checkpoint reopen: no active workflow — nothing to send back.')
     deps.exit(1)
@@ -1179,6 +1223,12 @@ function renderAdoptRefusal(r: AdoptRefusal): string[] {
       lines.push('  在源宿主侧把多余的 complete / pause 掉、只留一个,再 adopt。')
       return lines
     }
+    case 'source-enrolled':
+      return [`refused: 源槽位 ${r.sourceKey} 已通过 --handoff-ready 登记，不能用普通 adopt 复制。`]
+    case 'dest-handoff-protected':
+      return [
+        'refused: destination has a protected handoff run; ordinary adopt cannot add a bare copy.',
+      ]
     case 'dest-occupied': {
       const subs = r.mine.total > 0 ? `, ${r.mine.done}/${r.mine.total} subs done` : ''
       return [
@@ -1218,6 +1268,7 @@ function renderAdoptSuccess(r: AdoptSuccess): string[] {
 export interface CheckpointAdoptOpts {
   /** Source host id, verbatim from `--from`. Omitted → inferred. */
   from?: string
+  transferId?: string
 }
 
 /** `checkpoint adopt [--from <id>]` orchestration shell — resolve, then print.
@@ -1226,6 +1277,24 @@ export async function runCheckpointAdopt(
   opts: CheckpointAdoptOpts,
   deps: RunDeps = defaultRunDeps,
 ): Promise<void> {
+  if (opts.transferId !== undefined) {
+    if (opts.from === undefined) {
+      deps.error('expected checkpoint adopt --from <host> --transfer-id <id>')
+      deps.exit(1)
+      return
+    }
+    const { claimHandoff } = await import('../checkpoint/state.js')
+    try {
+      const claim = await claimHandoff(opts.from, opts.transferId)
+      deps.log(`handoff claimed: ${opts.transferId} at ${claim.claimed_at}`)
+    } catch (error) {
+      deps.error(`handoff claim refused: ${error instanceof Error ? error.message : String(error)}`)
+      deps.exit(1)
+      return
+    }
+    deps.exit(0)
+    return
+  }
   const { adoptSlot } = await import('../checkpoint/adoptSlot.js')
   const outcome = await adoptSlot({ ...(opts.from !== undefined ? { from: opts.from } : {}) })
   if (!outcome.ok) {
@@ -1248,6 +1317,10 @@ export function registerCheckpoint(program: Command): void {
     )
     .option('--summary <text>', 'short summary stored as the checkpoint lastTask')
     .option('--plan <json>', 'gates plan JSON (start only) — seeds the sub-progress ledger')
+    .option(
+      '--handoff-ready',
+      'start only — enroll a new exact-session run; disables ordinary adopt',
+    )
     .option(
       '--force',
       'complete/fail — override a fail-closed guard: the missing-artifact evidence block (complete; records overridden) or the serial-order guard',
@@ -1294,6 +1367,8 @@ export function registerCheckpoint(program: Command): void {
       '--from <host>',
       `adopt only — which host's ledger to copy this repo's slot FROM: ${HOST_IDS.join(' | ')} (omitted → the other host)`,
     )
+    .option('--to <host>', `handoff only — freeze for the opposite host: ${HOST_IDS.join(' | ')}`)
+    .option('--transfer-id <id>', 'adopt only — claim a prepared handoff; requires explicit --from')
     .action(
       async (
         action: string,
@@ -1301,6 +1376,7 @@ export function registerCheckpoint(program: Command): void {
         opts: {
           summary?: string
           plan?: string
+          handoffReady?: boolean
           force?: boolean
           tokens?: string
           result?: string
@@ -1310,6 +1386,8 @@ export function registerCheckpoint(program: Command): void {
           reason?: string
           failure?: string
           from?: string
+          to?: string
+          transferId?: string
         },
       ) => {
         if (!isAction(action)) {
@@ -1327,6 +1405,37 @@ export function registerCheckpoint(program: Command): void {
             `[harnessed] checkpoint ${action}: --wait 只对 \`checkpoint complete\` 有效`,
           )
           process.exit(2)
+          return
+        }
+
+        if (opts.handoffReady && action !== 'start') {
+          console.error('[harnessed] --handoff-ready is only valid with checkpoint start')
+          process.exit(1)
+          return
+        }
+
+        if (
+          opts.transferId !== undefined &&
+          (action !== 'adopt' || sub !== undefined || opts.force)
+        ) {
+          console.error('[harnessed] expected checkpoint adopt --from <host> --transfer-id <id>')
+          process.exit(1)
+          return
+        }
+
+        if (action === 'handoff') {
+          if (sub !== undefined || !opts.to || opts.from !== undefined || opts.force) {
+            console.error('[harnessed] expected checkpoint handoff --to <host>')
+            process.exit(1)
+            return
+          }
+          const { freezeHandoffSource } = await import('../checkpoint/state.js')
+          console.log(await freezeHandoffSource(opts.to))
+          return
+        }
+        if (opts.to !== undefined) {
+          console.error('[harnessed] --to is only valid with checkpoint handoff')
+          process.exit(1)
           return
         }
 

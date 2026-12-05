@@ -43,6 +43,7 @@ import { DEFAULT_STALE_MS, isStaleSessionSlot } from './pruneSlots.js'
 import type { CurrentWorkflowV1Type } from './schema/currentWorkflow.v1.js'
 import { mutateStore } from './state.js'
 import {
+  normalizeRepoKey,
   type RetroMetaEntryType,
   readStoreAt,
   repoKey,
@@ -114,6 +115,9 @@ export type AdoptRefusal =
   | { kind: 'no-candidate'; from: HostId; repoKey: string; sourceKeys: string[] }
   /** D10 — more than one candidate. Refuse and list; never pick. */
   | { kind: 'ambiguous'; from: HostId; candidates: string[] }
+  /** An enrolled run is never a source for an ordinary copy. */
+  | { kind: 'source-enrolled'; sourceKey: string }
+  | { kind: 'dest-handoff-protected' }
   /** D11 — the destination slot is in flight. Thrown inside the lock, so nothing
    *  was written (TOCTOU-free). */
   | {
@@ -386,6 +390,7 @@ export async function adoptSlot(options: AdoptSlotOptions = {}): Promise<AdoptOu
   }
   const sourceKey = candidates[0] as string
   const slot = source.workflows[sourceKey] as CurrentWorkflowV1Type
+  if (slot.handoff_authority) return refuse({ kind: 'source-enrolled', sourceKey })
 
   // 7. D5 / D6 / D7 / D11 — the write. `mutateStore` is the existing locked
   //    read-modify-write of the whole store, and its lock target is the
@@ -396,6 +401,14 @@ export async function adoptSlot(options: AdoptSlotOptions = {}): Promise<AdoptOu
   let retroMeta: RetroMetaEntryType | undefined
   try {
     await mutateStore((store) => {
+      if (
+        Object.entries(store.workflows).some(
+          ([k, wf]) => wf.handoff_authority && normalizeRepoKey(k.split('::', 1)[0] ?? '') === key,
+        ) ||
+        Object.values(store.handoff_claims ?? {}).some((claim) => claim.repo_key === key)
+      ) {
+        throw new AdoptRefused({ kind: 'dest-handoff-protected' })
+      }
       const occupant = store.workflows[key]
       if (occupant?.status === 'active') {
         throw new AdoptRefused({

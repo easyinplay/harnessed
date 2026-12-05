@@ -11,6 +11,15 @@
 // 诊断输出走 stderr:stdout 留给子命令的 --json 消费者。
 
 import pkg from '../../package.json' with { type: 'json' }
+import {
+  hasHelpFlag,
+  isHandoffEnrollment,
+  isHandoffInvocation,
+  isRecoveryInvocation,
+  isRunListInvocation,
+  isWorkflowWriter,
+} from '../cli/lib/entryCommand.js'
+import { formatFatalEnvelope, wantsJsonEnvelope } from '../cli/lib/fatalError.js'
 import { buildUpdateResult, createUpdateError } from '../cli/lib/updateResult.js'
 
 const entryArgs = process.argv.slice(2)
@@ -59,20 +68,53 @@ if (operation === 'update-reminder' || operation === 'update-reminder-worker') {
 }
 
 let selectedHost: 'claude' | 'codex' | null = null
+let preparingWorkflow = false
 try {
   const hint = platformHint(entryArgs)
   if (hint !== undefined) process.env.HARNESSED_PLATFORM = hint
   const ambientHost = process.env.HARNESSED_PLATFORM
   selectedHost = ambientHost === 'claude' || ambientHost === 'codex' ? ambientHost : null
-  const { compiledAssetsDir } = await import('../platform/assetsRoot.js')
-  const { default: bundle } = await import('./assets-bundle.gen.json', { with: { type: 'json' } })
-  const { unpackAssets } = await import('./unpackAssets.js')
-  const target = compiledAssetsDir(bundle.version)
-  const r = unpackAssets(bundle, target)
-  if (r.status === 'unpacked') {
-    console.error(`harnessed: unpacked ${r.fileCount} bundled asset file(s) to ${target}`)
+  // A refused handoff may have selected the source root as its current root.
+  // These ledger-only commands can validate and recover without bundled assets.
+  const protectedWriter = isWorkflowWriter(entryArgs)
+  if (
+    !isHandoffInvocation(entryArgs) &&
+    !isHandoffEnrollment(entryArgs) &&
+    !isRecoveryInvocation(entryArgs) &&
+    !(protectedWriter && hasHelpFlag(entryArgs))
+  ) {
+    const { compiledAssetsDir } = await import('../platform/assetsRoot.js')
+    const { default: bundle } = await import('./assets-bundle.gen.json', { with: { type: 'json' } })
+    const { hasUnpackedAssets, unpackAssets } = await import('./unpackAssets.js')
+    const unpack = () => {
+      preparingWorkflow = false
+      const target = compiledAssetsDir(bundle.version)
+      const r = unpackAssets(bundle, target)
+      if (r.status === 'unpacked') {
+        console.error(`harnessed: unpacked ${r.fileCount} bundled asset file(s) to ${target}`)
+      }
+    }
+    // Phase 91 — read-only `run --list` with warm assets must not touch the
+    // ledger or the workflow writer lock: a frozen or contended source still
+    // serves enumeration. Cold listing keeps the writer path unchanged — a
+    // frozen source refuses before any unpack write, exactly as before.
+    const warmList =
+      isRunListInvocation(entryArgs) && hasUnpackedAssets(compiledAssetsDir(bundle.version))
+    if (warmList) {
+      // warm cache hit: no startup write, no unpack write, no ledger access
+    } else if (protectedWriter) {
+      preparingWorkflow = true
+      const { prepareWorkflowStartup } = await import('../cli/lib/workflowStartup.js')
+      await prepareWorkflowStartup(unpack)
+    } else unpack()
   }
 } catch (e) {
+  if (preparingWorkflow) {
+    const message = e instanceof Error ? e.message : String(e)
+    if (wantsJsonEnvelope(process.argv)) console.log(formatFatalEnvelope(message))
+    console.error(`error: ${message}`)
+    process.exit(1)
+  }
   if (wantsUpdateFailureEnvelope(entryArgs)) {
     console.log(
       JSON.stringify(

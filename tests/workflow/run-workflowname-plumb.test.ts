@@ -31,6 +31,7 @@ vi.mock('../../src/checkpoint/engineHook.js', () => ({
 }))
 vi.mock('../../src/checkpoint/state.js', () => ({
   pause: async () => {},
+  readCurrentWorkflow: async () => null,
 }))
 vi.mock('../../src/workflow/governance.js', () => ({
   isVetoed: () => isVetoedMockF1(),

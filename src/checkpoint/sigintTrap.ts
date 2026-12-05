@@ -25,10 +25,7 @@ export function registerSigintTrap(getActiveContext: () => ActiveCtx | null): vo
       console.error('[harnessed] checkpoint write timeout — force exit')
       process.exit(130)
     }, 30000)
-    Promise.all([
-      Promise.resolve().then(() => writeCheckpoint(buildPausedCheckpoint(ctx))),
-      pause(),
-    ])
+    pause(() => writeCheckpoint(buildPausedCheckpoint(ctx)))
       .then(() => {
         clearTimeout(t)
         console.error('[harnessed] checkpoint written. Run `harnessed resume` to continue.')

@@ -125,6 +125,11 @@ export function registerRun(program: Command): void {
         return
       }
 
+      const { readCurrentWorkflow } = await import('../checkpoint/state.js')
+      if ((await readCurrentWorkflow(true))?.handoff_authority) {
+        throw new Error('headless execution is not supported for a handoff-ready run')
+      }
+
       // Resolve task input — flag > stdin > empty
       let task = ''
       if (typeof raw.task === 'string') {

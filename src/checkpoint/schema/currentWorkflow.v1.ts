@@ -154,6 +154,11 @@ export const SubProgressEntry = Type.Object(
   { additionalProperties: false },
 )
 
+export const HANDOFF_UUID_PATTERN =
+  '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])'
+export const HandoffHost = Type.Union([Type.Literal('claude'), Type.Literal('codex')])
+export const HANDOFF_SESSION_ID_PATTERN = '^(?!(?:displaced|premigrate)-)[a-zA-Z0-9_-]+(?![\\s\\S])'
+
 /** Current-workflow envelope — singleton state file pointing at the last
  *  checkpoint path. `last_checkpoint_path` is nullable on `activate()`
  *  before the first checkpoint write. */
@@ -171,6 +176,29 @@ export const CurrentWorkflowV1 = Type.Object(
     // checkpoint envelope does NOT carry a copy). Old files without this field
     // still `Value.Check`-pass → no schema version bump; readers use `?? []`.
     sub_progress: Type.Optional(Type.Array(SubProgressEntry)),
+    // Present from the first publication of an explicitly enrolled run.
+    handoff_authority: Type.Optional(
+      Type.Object(
+        {
+          run_id: Type.String({ pattern: HANDOFF_UUID_PATTERN }),
+          host: HandoffHost,
+          session_id: Type.String({ pattern: HANDOFF_SESSION_ID_PATTERN }),
+          frozen: Type.Optional(
+            Type.Object(
+              {
+                transfer_id: Type.String({ pattern: HANDOFF_UUID_PATTERN }),
+                source_root: Type.String({ minLength: 1 }),
+                target_host: HandoffHost,
+                target_root: Type.String({ minLength: 1 }),
+                repo_key: Type.String({ minLength: 1 }),
+              },
+              { additionalProperties: false },
+            ),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     // G1 — verification depth used during the verify phase ('light' | 'full').
     verify_mode: Type.Optional(Type.Union([Type.Literal('light'), Type.Literal('full')])),
     // G2 — when true the next-step contract reports NEXT:auto (skill auto-advances);

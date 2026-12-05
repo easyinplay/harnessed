@@ -14,11 +14,17 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { getHarnessedRoot, harnessedFile } from '../platform/harnessedRoot.js'
+import { getHarnessedRoot, harnessedFile, legacyMigrationRoot } from '../platform/harnessedRoot.js'
+import { captureHostInstallContext } from '../platform/hostInstallContext.js'
 import { detectPlatform } from '../platform/platform.js'
 import { SCHEMA_VERSIONS } from '../types/schemaVersion.js'
 import { writeFileAtomic } from './atomicWrite.js'
-import { CurrentWorkflowV1 } from './schema/currentWorkflow.v1.js'
+import {
+  CurrentWorkflowV1,
+  HANDOFF_SESSION_ID_PATTERN,
+  HANDOFF_UUID_PATTERN,
+  HandoffHost,
+} from './schema/currentWorkflow.v1.js'
 
 /** Phase 22 — per-repo retro cadence sidecar. Lives at the STORE level (NOT the
  *  envelope) because `activate()` writes a fresh envelope each phase and would
@@ -55,6 +61,53 @@ export const IntentEntry = Type.Object(
 )
 export type IntentEntryType = Static<typeof IntentEntry>
 
+// This receipt survives slot pruning. Record keys are transfer IDs, not slot keys.
+const HandoffClaim = Type.Object(
+  {
+    run_id: Type.String({ pattern: HANDOFF_UUID_PATTERN }),
+    repo_key: Type.String({ minLength: 1 }),
+    source_host: HandoffHost,
+    source_root: Type.String({ minLength: 1 }),
+    target_host: HandoffHost,
+    target_root: Type.String({ minLength: 1 }),
+    target_session_id: Type.String({ pattern: HANDOFF_SESSION_ID_PATTERN }),
+    claimed_at: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+)
+export type HandoffClaimType = Static<typeof HandoffClaim>
+
+/** The receipt and its exact slot are read from the same local snapshot. */
+export async function readLocalHandoff() {
+  const root = getHarnessedRoot()
+  const store = await readStoreAt(root, true)
+  const base = repoKey()
+  const key = activeKey()
+  const host = detectPlatform().id
+  const slot = store.workflows[key]
+  const authority = slot?.handoff_authority
+  if (
+    authority?.frozen &&
+    authority.host === host &&
+    key === `${base}::${authority.session_id}` &&
+    authority.frozen.repo_key === base &&
+    normalizeRepoKey(authority.frozen.source_root) === normalizeRepoKey(root)
+  ) {
+    return { kind: 'frozen', authority, frozen: authority.frozen } as const
+  }
+  for (const [id, claim] of Object.entries(store.handoff_claims ?? {})) {
+    if (
+      claim.target_host === host &&
+      claim.repo_key === base &&
+      key === `${base}::${claim.target_session_id}` &&
+      normalizeRepoKey(claim.target_root) === normalizeRepoKey(root)
+    ) {
+      return { kind: 'claimed', id, claim, slot } as const
+    }
+  }
+  return null
+}
+
 export const WorkflowStoreV1 = Type.Object(
   {
     schemaVersion: Type.Literal(SCHEMA_VERSIONS.workflowStore),
@@ -63,6 +116,11 @@ export const WorkflowStoreV1 = Type.Object(
     retro_meta: Type.Optional(Type.Record(Type.String(), RetroMetaEntry)),
     // 4.22.0 — additive-optional, same rationale.
     intents: Type.Optional(Type.Record(Type.String(), IntentEntry)),
+    handoff_claims: Type.Optional(
+      Type.Record(Type.String({ pattern: HANDOFF_UUID_PATTERN }), HandoffClaim, {
+        additionalProperties: false,
+      }),
+    ),
   },
   { additionalProperties: false },
 )
@@ -169,15 +227,16 @@ export async function readStoreRaw(): Promise<WorkflowStoreV1Type> {
  *
  *  Inherited caveat for callers: fail-soft collapses "no ledger here" and "the
  *  ledger is corrupt" into the same empty store. A caller that must tell those
- *  apart (an honest "the source ledger is damaged" vs "that host has no ledger")
- *  has to probe the file's existence itself — this function will not report it. */
-export async function readStoreAt(root: string): Promise<WorkflowStoreV1Type> {
+ *  apart can opt into strict mode: only ENOENT is treated as empty. */
+export async function readStoreAt(root: string, strict = false): Promise<WorkflowStoreV1Type> {
+  const path = join(root, 'workflows.json')
   try {
-    const parsed = JSON.parse(await readFile(join(root, 'workflows.json'), 'utf8'))
-    if (Value.Check(WorkflowStoreV1, parsed)) return parsed as WorkflowStoreV1Type
-  } catch {
-    // missing or corrupt store → empty (never the unkeyed legacy singleton)
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
+    if (Value.Check(WorkflowStoreV1, parsed)) return parsed
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyStore()
   }
+  if (strict) throw new Error(`workflow ledger is unreadable: ${path}`)
   return emptyStore()
 }
 
@@ -194,8 +253,11 @@ export async function writeStoreRaw(store: WorkflowStoreV1Type): Promise<void> {
 
 /** 4.22.0 — lock-free read of this session's pending intent (composite key first,
  *  bare repoKey fallback — mirrors the workflow slot lookup). null when none. */
-export async function readIntent(cwd: string = process.cwd()): Promise<IntentEntryType | null> {
-  const store = await readStoreRaw()
+export async function readIntent(
+  cwd: string = process.cwd(),
+  recovery = false,
+): Promise<IntentEntryType | null> {
+  const store = recovery ? await readRecoveryStore() : await readStoreRaw()
   return store.intents?.[activeKey(cwd)] ?? store.intents?.[repoKey(cwd)] ?? null
 }
 
@@ -252,6 +314,10 @@ function needsFold(store: WorkflowStoreV1Type, platform: string): boolean {
   return false
 }
 
+export function needsRepoKeyFold(store: WorkflowStoreV1Type): boolean {
+  return process.platform === 'win32' && needsFold(store, process.platform)
+}
+
 /** Re-key one map. `newer(a, b)` decides collisions: the winner takes the folded
  *  key, every loser is preserved verbatim under `<folded>::premigrate-<hash>`
  *  (hash of its ORIGINAL key). Nothing is ever dropped. */
@@ -288,6 +354,59 @@ function foldMap<T>(
   return { next, folded, archived }
 }
 
+function foldStore(store: WorkflowStoreV1Type, platform: string) {
+  const w = foldMap(
+    store.workflows,
+    (a, b) => (a.updated_at ?? '') > (b.updated_at ?? ''),
+    platform,
+  )
+  // retro_meta carries no updated_at — the repo-level cadence counter that got
+  // further is the one worth keeping; last_retro_at only breaks a tie.
+  const r = store.retro_meta
+    ? foldMap(
+        store.retro_meta,
+        (a, b) =>
+          a.phases_since_retro !== b.phases_since_retro
+            ? a.phases_since_retro > b.phases_since_retro
+            : (a.last_retro_at ?? '') > (b.last_retro_at ?? ''),
+        platform,
+      )
+    : undefined
+  const i = store.intents ? foldMap(store.intents, (a, b) => a.ts > b.ts, platform) : undefined
+  const next: WorkflowStoreV1Type = { ...store, workflows: w.next }
+  if (r) next.retro_meta = r.next
+  if (i) next.intents = i.next
+  return {
+    next,
+    folded: w.folded + (r?.folded ?? 0) + (i?.folded ?? 0),
+    archived: w.archived + (r?.archived ?? 0) + (i?.archived ?? 0),
+  }
+}
+
+/** Recovery projects historical ordinary slots without migrating disk state or authority. */
+export async function readRecoveryStore(): Promise<WorkflowStoreV1Type> {
+  const root = getHarnessedRoot()
+  const legacy = existsSync(root) ? undefined : legacyMigrationRoot(captureHostInstallContext())
+  const store = await readStoreAt(legacy ?? root)
+  const ordinary = {
+    ...store,
+    workflows: Object.fromEntries(
+      Object.entries(store.workflows).filter(([, slot]) => !slot.handoff_authority),
+    ),
+  }
+  const projected = needsRepoKeyFold(ordinary)
+    ? foldStore(ordinary, process.platform).next
+    : ordinary
+  if (!legacy) {
+    for (const [key, slot] of Object.entries(store.workflows)) {
+      if (slot.handoff_authority && foldStoreKey(key, process.platform) === key) {
+        projected.workflows[key] = slot
+      }
+    }
+  }
+  return projected
+}
+
 /**
  * Fold every repoKey-keyed ledger map to its canonical case, once.
  *
@@ -315,32 +434,9 @@ export async function migrateRepoKeyCase(
   // back would be a cycle. Sister precedent: src/workflow/run.ts:714.
   const { mutateStore } = await import('./state.js')
   await mutateStore((store) => {
-    const w = foldMap(
-      store.workflows,
-      (a, b) => (a.updated_at ?? '') > (b.updated_at ?? ''),
-      platform,
-    )
-    // retro_meta carries no updated_at — the repo-level cadence counter that got
-    // further is the one worth keeping; last_retro_at only breaks a tie.
-    const r = store.retro_meta
-      ? foldMap(
-          store.retro_meta,
-          (a, b) =>
-            a.phases_since_retro !== b.phases_since_retro
-              ? a.phases_since_retro > b.phases_since_retro
-              : (a.last_retro_at ?? '') > (b.last_retro_at ?? ''),
-          platform,
-        )
-      : undefined
-    const i = store.intents ? foldMap(store.intents, (a, b) => a.ts > b.ts, platform) : undefined
-
-    result = {
-      folded: w.folded + (r?.folded ?? 0) + (i?.folded ?? 0),
-      archived: w.archived + (r?.archived ?? 0) + (i?.archived ?? 0),
-    }
-    const next: WorkflowStoreV1Type = { ...store, workflows: w.next }
-    if (r) next.retro_meta = r.next
-    if (i) next.intents = i.next
+    if (!needsFold(store, platform)) return store
+    const { next, folded, archived } = foldStore(store, platform)
+    result = { folded, archived }
     return next
   })
 

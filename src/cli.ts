@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { join } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
+import {
+  entryCommandIndex,
+  hasHelpFlag,
+  isHandoffEnrollment,
+  isHandoffInvocation,
+  isRecoveryInvocation,
+  isRunListInvocation,
+  isWorkflowWriter,
+} from './cli/lib/entryCommand.js'
 
 const entryArgs = process.argv.slice(2)
 if (entryArgs.length === 1 && entryArgs[0] === '--internal-update-identity') {
@@ -62,7 +71,7 @@ wireMessagesDir(() => join(getAssetsRoot(), 'messages'))
 
 // v3.0.3 — migrate any pre-v3.0.3 `~/.harnessed/` to `~/.claude/harnessed/`
 // before any subcommand runs. Idempotent on subsequent invocations.
-const updateInvocation = entryArgs.includes('update')
+const updateInvocation = entryArgs[entryCommandIndex(entryArgs)] === 'update'
 
 function explicitPlatform(args: string[]): string | undefined {
   for (let index = 0; index < args.length; index++) {
@@ -117,21 +126,37 @@ process.on('uncaughtException', (err) => {
   fatal(err instanceof Error ? err.message : String(err))
 })
 
-// v16.0 Phase 67 T1 — fold pre-existing ledger keys to canonical case before any
-// subcommand runs (sibling of migrateLegacyHarnessedRoot above; placed AFTER the
+// v16.0 Phase 67 T1 — fold pre-existing ledger keys to canonical case on
+// migration-eligible invocations (sibling of the legacy-root move; placed AFTER the
 // handlers so nothing escapes as a raw unhandled rejection). Lock-free + silent
 // when there is nothing to do, so the idle cost is one small read on win32 and
 // zero elsewhere. Fail-SOFT: a concurrent lock holder (per-turn inject hook, a
 // parallel `checkpoint complete`) must not break the invocation — the migration
 // is idempotent and simply retries on the next run.
-if (!updateInvocation) {
-  const hostId = explicitPlatform(entryArgs)
-  migrateLegacyHarnessedRoot(captureHostInstallContext(hostId === undefined ? {} : { hostId }))
-  await migrateRepoKeyCase().catch((e: unknown) => {
-    console.error(
-      `[harnessed] WARN: repo-key case migration deferred: ${e instanceof Error ? e.message : String(e)}`,
-    )
-  })
+// Phase 91 — read-only `run --list` never touches the ledger or the writer lock.
+// In the npm distribution the assets are bundled in the package itself, so the
+// enumeration is always warm and skips startup writes on both branches.
+if (
+  !updateInvocation &&
+  !isHandoffInvocation(entryArgs) &&
+  !isHandoffEnrollment(entryArgs) &&
+  !isRecoveryInvocation(entryArgs) &&
+  !isRunListInvocation(entryArgs)
+) {
+  if (isWorkflowWriter(entryArgs)) {
+    if (!hasHelpFlag(entryArgs)) {
+      const { prepareWorkflowStartup } = await import('./cli/lib/workflowStartup.js')
+      await prepareWorkflowStartup()
+    }
+  } else {
+    const hostId = explicitPlatform(entryArgs)
+    migrateLegacyHarnessedRoot(captureHostInstallContext(hostId === undefined ? {} : { hostId }))
+    await migrateRepoKeyCase().catch((e: unknown) => {
+      console.error(
+        `[harnessed] WARN: repo-key case migration deferred: ${e instanceof Error ? e.message : String(e)}`,
+      )
+    })
+  }
 }
 
 // issue #35 — internal owned-state refresh handover. After a compiled-binary

@@ -120,7 +120,30 @@ export function registerStatus(program: Command): void {
     .option('--recover', 'structured recovery view of the active workflow ledger (v5.0 Spec 1 B)')
     .action(async (opts: { recover?: boolean }) => {
       if (opts.recover) {
-        const wf = await readCurrentWorkflow()
+        const { readLocalHandoff } = await import('../checkpoint/workflowStore.js')
+        const handoff = await readLocalHandoff()
+        if (handoff?.kind === 'frozen') {
+          const { authority, frozen } = handoff
+          console.log(
+            `handoff frozen locally: ${frozen.transfer_id}; destination claim status unknown`,
+          )
+          console.log(
+            `In the exact ${frozen.target_host} destination session, retry the same ID: ` +
+              `harnessed checkpoint adopt --from ${authority.host} --transfer-id ${frozen.transfer_id}`,
+          )
+          return
+        }
+        if (handoff?.kind === 'claimed') {
+          console.log(`handoff claimed locally: ${handoff.id} at ${handoff.claim.claimed_at}`)
+          console.log(
+            `To recover a lost acknowledgement in this session: harnessed checkpoint adopt --from ${handoff.claim.source_host} --transfer-id ${handoff.id}`,
+          )
+          if (!handoff.slot) {
+            console.log('The workflow slot was pruned; the receipt does not recreate it.')
+            return
+          }
+        }
+        const wf = handoff?.slot ?? (await readCurrentWorkflow(false, true))
         const ledger = wf?.sub_progress ?? []
         // 4.22.0 — surface a fresh unabsorbed intent (dynamic import + fail-soft:
         // sibling test files factory-mock workflowStore without readIntent).
@@ -131,7 +154,7 @@ export function registerStatus(program: Command): void {
           try {
             const { readIntent } = await import('../checkpoint/workflowStore.js')
             const { INTENT_TTL_MS } = await import('../checkpoint/injectState.js')
-            const raw = await readIntent()
+            const raw = await readIntent(undefined, true)
             if (raw) {
               const age = Date.now() - Date.parse(raw.ts)
               if (!Number.isNaN(age) && age >= 0 && age <= INTENT_TTL_MS) {

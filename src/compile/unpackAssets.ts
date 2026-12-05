@@ -20,11 +20,21 @@ export interface UnpackResult {
 }
 
 /**
+ * The shared presence probe (single SoT): `<targetRoot>/workflows` exists = the
+ * bundle is already unpacked. Same criterion as computeAssetsRoot's probe in
+ * src/platform/assetsRoot.ts — consumers needing a warm/cold decision without
+ * unpacking (Phase 91 read-only `run --list` bypass) must use this, not a copy.
+ */
+export function hasUnpackedAssets(targetRoot: string): boolean {
+  return existsSync(join(targetRoot, 'workflows'))
+}
+
+/**
  * 解包 bundle 到 targetRoot。已解包(workflows presence probe)→ 'already' 跳过;
  * 目标存在但损坏(无 workflows/)→ 整目录替换。
  */
 export function unpackAssets(bundle: AssetsBundle, targetRoot: string): UnpackResult {
-  if (existsSync(join(targetRoot, 'workflows'))) {
+  if (hasUnpackedAssets(targetRoot)) {
     return { status: 'already', fileCount: bundle.fileCount }
   }
 
