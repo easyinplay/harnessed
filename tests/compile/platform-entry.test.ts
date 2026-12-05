@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'esbuild'
@@ -12,7 +20,15 @@ describe('compiled pre-assets platform hint', () => {
   let marker: string
 
   beforeEach(async () => {
-    root = mkdtempSync(join(tmpdir(), 'harnessed platform entry '))
+    // MUST be canonicalized with realpathSync.native: the spawned CLI computes
+    // repoKey() from process.cwd(), which on POSIX is the PHYSICAL path (getcwd
+    // resolves symlinks — macOS /var/folders/... lands as /private/var/...),
+    // while on win32 fs.promises.realpath expands 8.3 spellings that the
+    // GitHub runner's os.tmpdir() carries (C:\Users\RUNNER~1\...). The freeze
+    // fixture below writes its ledger keys and frozen.repo_key from this root,
+    // so an un-resolved root splits the key spelling and the frozen slot is
+    // never found — freeze detection silently no-ops and assets unpack.
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'harnessed platform entry ')))
     entry = join(root, 'entry.mjs')
     marker = join(root, 'cli-started.json')
     await build({

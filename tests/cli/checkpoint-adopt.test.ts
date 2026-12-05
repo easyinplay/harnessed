@@ -92,8 +92,16 @@ function setUpDestHost(): void {
 }
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'adoptcli-home-')))
-  repo = realpathSync(mkdtempSync(join(tmpdir(), 'adoptcli-repo-')))
+  // MUST be realpathSync.native, not realpathSync: the production canonical-root
+  // check (src/checkpoint/state.ts canonicalHandoffRoot) resolves through
+  // fs.promises.realpath, which — like .native — expands 8.3 short names and
+  // corrects case on win32. Non-native realpathSync does neither (measured:
+  // realpathSync('C:\\PROGRA~1') returns verbatim, .native expands it). On the
+  // GitHub windows-latest runner os.tmpdir() is the 8.3 spelling
+  // (C:\Users\RUNNER~1\...), so a non-native fixture home stays aliased and
+  // every handoff-root assertion fails with 'not a canonical directory'.
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), 'adoptcli-home-')))
+  repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'adoptcli-repo-')))
   mkdirSync(join(repo, '.git'))
   srcRoot = join(home, '.claude', 'harnessed')
   destRoot = join(home, '.codex', 'harnessed')
