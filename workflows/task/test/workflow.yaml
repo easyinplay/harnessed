@@ -21,10 +21,11 @@
 schema_version: harnessed.workflow.v3
 workflow: task-test
 description: |
-  Stage ③.c 子任务测试 — superpowers TDD red-green-refactor 强制 (核心业务 / 算法 /
-  数据处理 / 回归 risk high / reliability required, 6 fires_when OR-chain per
-  bundled tdd-gate judgment), 其他可选 mattpocock /tdd alias。Conditional diagnose
-  invoke when test_fail (D-05 invokes_tools phase-level fire). Gate:
+  Stage ③.c 子任务测试 — TDD 必跑链内为 RED 步 (只写失败测试, green 由 task-code 追加),
+  独立调用为完整 red-green-refactor (superpowers TDD; 核心业务 / 算法 / 数据处理 /
+  回归 risk high / reliability required / core_logic / algorithm 类型, fires_when OR-chain
+  per bundled tdd-gate judgment — fires 即 mandatory)。可选 mattpocock /tdd alias。
+  Conditional diagnose invoke when test_fail (D-05 invokes_tools phase-level fire). Gate:
   judgments.tdd-gate.tdd-strongly-suggested.fires (4-level ref, pre-resolved per D-04)。
 
 disciplines_applied: [karpathy, output-style, language, operational, priority, protocols]
@@ -43,16 +44,21 @@ phases:
     # v3.8.0 P1 — TDD core-logic phase, opts into full 3-RULES inject (escalation
     # may fire when test failures trigger /diagnosing-bugs handoff or subagent context overflow).
     injects_rules: [escalation, transparent-skip, agent-teams-prevention]
-    # TDD 跳过声明协议 machine-ization — sister CLAUDE.md「无跳过声明且未执行测试验证,
-    # 主会话将拒绝验收」. ONE artifact both branches must produce:
-    #   - gate fired  → red→green record (failing test first, then the pass)
-    #   - gate skipped (crud / ui_polish / docs_only per tdd-gate.skips_when)
-    #                 → explicit `SKIPPED — <reason>` declaration
+    # TDD 证据协议 machine-ization — sister CLAUDE.md「无跳过声明且未执行测试验证,
+    # 主会话将拒绝验收」. Phase 92 mandatory-chain semantics:
+    #   - /task chain (gate fired → MANDATORY)  → RED record ONLY (test path,
+    #     command, actual assertion failure); `SKIPPED` never counts and
+    #     `--force` cannot override (src/checkpoint/tddMandatory.ts). The green
+    #     side is appended by task-code on the SAME file.
+    #   - standalone /task-test (no mandatory marker in the ledger)
+    #           → full red→green record, OR an explicit `SKIPPED — <reason>`
+    #             declaration for genuinely low-risk work (legacy behavior, unchanged)
     # `artifacts_expected` is AND semantics (every declared path must exist), so the
     # two-way choice lives INSIDE the file content, not in the list. Reuses the
     # existing fail-closed guard (src/checkpoint/evidence.ts checkArtifacts →
     # src/cli/checkpoint.ts BLOCKED exit 1; `--force` records evidence_status=
-    # overridden = audited escape hatch). Dedicated name on purpose: reusing
-    # findings.md (discuss-phase / discuss-strategic) would let an unrelated upstream
-    # artifact satisfy this gate via the 4.22.1 bare-name .planning/phases/*/ probe.
+    # overridden = audited escape hatch — never valid against the mandatory chain).
+    # Dedicated name on purpose: reusing findings.md (discuss-phase / discuss-strategic)
+    # would let an unrelated upstream artifact satisfy this gate via the 4.22.1
+    # bare-name .planning/phases/*/ probe.
     artifacts_expected: [tdd-evidence.md]

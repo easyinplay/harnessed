@@ -1,7 +1,7 @@
 ---
 name: task-code
 description: |
-  Write the code for a locked subtask, then record the progress so the session can resume later. Run it after the spec is settled and before the subtask is tested.
+  Write the code for a locked subtask, then record the progress so the session can resume later. In the /task chain this is the only production implementation step — it runs AFTER the mandatory RED step (task-test) and records GREEN.
 trigger_phrases:
   - "code this subtask"
   - "task-code workflow"
@@ -42,6 +42,26 @@ Phase 01-code 按 phase fact context 条件性 fire 2 mattpocock 招式:
 
 2 触发条件 OR-chain, 任 1 fire 即 invoke 对应招式 — 不互斥 (sister CLAUDE.md
 "mattpocock 招式按需召唤" pattern, NOT exclusive). 无触发 = pure karpathy 心法 only.
+
+## Phase 92 — the GREEN step in a mandatory TDD chain
+
+This is the ONLY production-implementation step of the /task chain. When the chain
+is TDD-mandatory the RED step (task-test) has already written the failing tests:
+
+1. `harnessed prompt task-code` REFUSES to emit the implementation prompt until the
+   RED step is accepted (done + evidence verified + completion claim complete +
+   attempt-bound). A failed, pending, unaccepted or `--force`-overridden RED does
+   not count — there is no interactive shortcut.
+2. Implement production code against the failing tests — never rewrite the test
+   files the RED step produced to make them pass.
+3. Re-run the SAME tests and append the GREEN record to the SAME `tdd-evidence.md`
+   (command + actual pass result). `harnessed checkpoint complete task-code` blocks
+   unless the evidence file carries BOTH the red and the green side AND has changed
+   since the RED acceptance — and `--force` CANNOT override that block. The escape
+   for a genuinely misclassified task is `harnessed checkpoint fail` + re-planning
+   with corrected facts, never an override.
+
+Low-risk chains skip task-test entirely — none of this applies there.
 
 ## CodeGraph navigation (opt-in, v4.17.0)
 

@@ -19,7 +19,9 @@ flowchart TB
     subgraph S1["Stage 1 Discuss — 治理 + 澄清 (3 layer 独立判断)"]
         direction LR
         D1["/discuss master<br/>gate-route 3 sub"]
-        D1 --> Ds["/discuss-strategic<br/>gstack /office-hours +<br/>/plan-ceo-review<br/>(strategic-gate.fires)"]
+        D1 --> Ds["/discuss-strategic<br/>进入条件：任一战略判据匹配"]
+        Ds --> Doh["gstack /office-hours<br/>新项目 / 新 milestone / 新功能"]
+        Ds --> Dceo["gstack /plan-ceo-review<br/>新项目 / 重大发布"]
         D1 --> Dp["/discuss-phase<br/>GSD /gsd-discuss-phase +<br/>planning-with-files findings.md<br/>(phase-gate.fires)"]
         D1 --> Dt["/discuss-subtask<br/>superpowers brainstorming<br/>(subtask-gate.fires)"]
     end
@@ -37,11 +39,13 @@ flowchart TB
 
     subgraph S3["Stage 3 Execute — per subtask"]
         direction LR
-        T1["/task master<br/>串行 invoke 4 sub"]
-        T1 --> Tc["/task-clarify<br/>superpowers brainstorm +<br/>mattpocock /grill-with-docs<br/>(gate: 不熟 OR ≥2 approach)"]
-        T1 --> Tcode["/task-code<br/>karpathy 心法 +<br/>mattpocock /zoom-out /improve-arch +<br/>planning-with-files progress.md"]
-        T1 --> Tt["/task-test<br/>superpowers TDD OR<br/>mattpocock /tdd<br/>(tdd-gate.fires)"]
-        T1 --> Td["/task-deliver<br/>completion gate COMPLETE wrapper<br/>(parallelism-gate.fires)"]
+        T1["/task master<br/>串行执行"]
+        T1 --> Tc["/task-clarify<br/>按子任务判据触发，否则跳过"]
+        Tc --> Tgate{"TDD 判据触发？"}
+        Tgate -->|是| Tt["/task-test<br/>必跑：写失败测试并验收 RED"]
+        Tt --> Tcode["/task-code<br/>实现；必跑 TDD 时复跑同一测试并验收 GREEN"]
+        Tgate -->|否| Tcode
+        Tcode --> Td["/task-deliver<br/>completion gate COMPLETE wrapper"]
     end
 
     S3 --> S4
@@ -68,8 +72,12 @@ flowchart TB
     classDef sub fill:#d4edda,stroke:#155724,color:#000
     class Start,S5 user
     class D1,P1,T1,V1 master
-    class Ds,Dp,Dt,Pa,Pp,Tc,Tcode,Tt,Td,Vp,Vcr,Vpr,Vqa,Vs,Vd,Vsi,Vmu sub
+    class Ds,Doh,Dceo,Dp,Dt,Pa,Pp,Tc,Tgate,Tcode,Tt,Td,Vp,Vcr,Vpr,Vqa,Vs,Vd,Vsi,Vmu sub
 ```
+
+`/office-hours` 与 `/plan-ceo-review` 各自判断（含各自跳过条件），两个都触发才都跑。用户明确要求只覆盖点名的 gate，仅提及名称不算请求。
+
+`/task` 的 TDD 判据命中核心业务逻辑、算法、数据处理、高回归风险或高可靠性要求中的任一项时，不得跳过测试。`/task-test` 的 RED 必须先于实现并通过验收；`/task-code` 的 GREEN 必须先于交付并通过验收。未命中时，可选澄清后直接执行 `/task-code` 和 `/task-deliver`。独立调用 `/task-test` 仍运行完整 TDD 循环。
 
 **Legend**:
 - 🟧 Master orchestrator (auto gate-route per `judgments.*-gate.fires` 独立判断)
@@ -285,16 +293,16 @@ v3.0 = harnessed = **8-layer namespace-layered architecture**。每 layer 单一
 | # | Slash cmd | Stage | Type | Capability / upstream | Brief description |
 |---|---|---|---|---|---|
 | 1 | `/discuss` | ① Discuss | **master** | (gate-route 3 sub via `judgments.{strategic,phase,subtask}-gate.fires`) | Auto orchestrator — 3 layer 独立判断激活 |
-| 2 | `/discuss-strategic` | ① Discuss | sub | gstack `/office-hours` + `/plan-ceo-review` | 战略层澄清 (new project / milestone / 产品方向) |
+| 2 | `/discuss-strategic` | ① Discuss | sub | gstack `/office-hours`、`/plan-ceo-review` | 按各自判据独立触发，详见 § 1 |
 | 3 | `/discuss-phase` | ① Discuss | sub | GSD `/gsd-discuss-phase` + planning-with-files findings.md | Phase 层澄清 (≥2 open decisions / 跨 phase 数据流) |
 | 4 | `/discuss-subtask` | ① Discuss | sub | superpowers `brainstorming` | 子任务层澄清 (≥2 approach / 核心算法 / API contract) |
 | 5 | `/plan` | ② Plan | **master** | (串行: architecture conditional → phase always) | Auto orchestrator — 持久化任务图 |
 | 6 | `/plan-architecture` | ② Plan | sub | gstack `/plan-eng-review` | 复杂架构强烈建议 (fires when `phase.is_complex_architecture`) |
 | 7 | `/plan-phase` | ② Plan | sub | GSD `/gsd-plan-phase` + planning-with-files `task_plan.md` | 高层任务拆分 + 持久化 (always) |
-| 8 | `/task` | ③ Execute | **master** | (串行 invoke 4 sub per subtask) | Auto orchestrator — per subtask 全链路 |
+| 8 | `/task` | ③ Execute | **master** | 按判据澄清、必跑 TDD 时先 RED，再实现和交付 | 串行执行，详见 § 1 |
 | 9 | `/task-clarify` | ③ Execute | sub | superpowers `brainstorming` + mattpocock `/grill-with-docs` | 子任务澄清 (fires when 不熟 OR ≥2 approach) |
-| 10 | `/task-code` | ③ Execute | sub | karpathy 心法 + mattpocock `/zoom-out` `/improve-arch` + planning-with-files `progress.md` | 编码执行 (心法 always-on + 招式 by-condition) |
-| 11 | `/task-test` | ③ Execute | sub | superpowers TDD OR mattpocock `/tdd` | 测试 (fires when `tdd-gate.fires` 核心逻辑强制) |
+| 10 | `/task-code` | ③ Execute | sub | karpathy 心法 + mattpocock `/zoom-out` `/improve-arch` + planning-with-files `progress.md` | 唯一的生产实现步骤；必跑 TDD 时产出 GREEN |
+| 11 | `/task-test` | ③ Execute | sub | superpowers TDD OR mattpocock `/tdd` | `/task` 的必跑 TDD 路径仅产出 RED；独立调用运行完整循环 |
 | 12 | `/task-deliver` | ③ Execute | sub | completion gate COMPLETE wrapper | Completion-promise (`parallelism-gate.fires` mechanism 外层) |
 | 13 | `/verify` | ④ Verify | **master** | (5-9 sub conditional per `judgments.stage-routing`) | Auto orchestrator — multi-agent + 简化 |
 | 14 | `/verify-progress` | ④ Verify | sub | GSD `/gsd-verify-work` + `/gsd-progress` + planning-with-files `progress.md` | 必跑串行 (always) |

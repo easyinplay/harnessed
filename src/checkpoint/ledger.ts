@@ -17,6 +17,10 @@ export interface GatesPlanFireEntry {
   mode?: string
   gate?: string
   is_master?: boolean
+  /** Phase 92 — fired under a mandatory delegation clause (the /task RED step).
+   *  Persisted onto the ledger entry so the evidence chain is enforceable
+   *  without re-evaluating the gate. */
+  mandatory?: boolean
 }
 
 /** A single skipped sub in the `gates` plan. Mirrors gates.ts SkipEntry. */
@@ -76,6 +80,9 @@ export function seedLedger(plan: GatesPlan): SubProgressEntryType[] {
       // `mode` is a plain string; only the schema's 2-enum values are carried.
       if (f.mode === 'serial' || f.mode === 'parallel') entry.mode = f.mode
       if (f.order !== undefined) entry.order = f.order
+      // Phase 92 — persist the mandatory-TDD decision. Absent on legacy plans
+      // and non-mandatory subs; only an explicit `true` is carried.
+      if (f.mandatory === true) entry.mandatory = true
       return {
         // missing order → Infinity so explicitly-ordered subs sort ahead while
         // unordered ones retain relative input order (stabilized by idx).
@@ -356,6 +363,85 @@ export function reopenSub(
  *  remain. Skipped/done/failed entries are ignored. */
 export function nextPending(entries: SubProgressEntryType[]): string | null {
   return entries.find((e) => e.status === 'pending')?.sub ?? null
+}
+
+/** Phase 92 — structural consistency validation for a generated /task plan.
+ *
+ *  `harnessed gates task` emits a deterministic shape when the tdd-gate fires:
+ *  task-test in fire carrying `mandatory: true`, ordered BEFORE task-code,
+ *  with task-code present in fire or skip (it is an unconditional clause).
+ *  A --plan missing the entry's marker, ordering the RED step after the
+ *  implementation step, or dropping the implementation step entirely is not
+ *  what the planner emits — it is stale, hand-edited, or written by a tool
+ *  that does not know the chain — and seeding it would produce a ledger the
+ *  mandatory evidence chain cannot interpret.
+ *
+ *  Scope discipline (the compatibility contract):
+ *   - /task must include exactly one task-test entry, in fire or skip;
+ *   - only the planner's tdd-gate=false reason represents a low-risk skip;
+ *     an explicit skip or a gate evaluation failure does not;
+ *   - gates emits flattened fire names and bare skip names; both skip spellings
+ *     count as the same step. Other masters do not require a task-test entry;
+ *   - validation runs only at `checkpoint start` before the write — nothing
+ *     retroactive on already-stored ledgers.
+ *  This does not claim resistance to deliberately forged task facts: a plan
+ *  hand-crafted to LOOK consistent passes, same epistemics as the rest of the
+ *  chain. What is rejected is the structurally inconsistent shape — the kind
+ *  a stale or partial generator produces.
+ *
+ *  Order comparison uses the SEEDED sequence (seedLedger's own sort), so a
+ *  missing order field means exactly what it means at seed time. */
+export function taskPlanViolations(plan: GatesPlan, master = plan.master): string[] {
+  const violations: string[] = []
+  const entries = seedLedger(plan)
+  if (master === 'task') {
+    const testEntries = entries.filter(
+      (e) => e.sub === 'task-test' || (!e.gate_fired && e.sub === 'test'),
+    )
+    const [test] = testEntries
+    if (testEntries.length !== 1) {
+      violations.push('task-test must appear exactly once in fire or skip')
+    } else if (
+      test &&
+      !test.gate_fired &&
+      test.reason !== 'gate judgments.tdd-gate.tdd-strongly-suggested.fires = false'
+    ) {
+      violations.push('task-test may be skipped only when the TDD gate evaluated to false')
+    }
+  }
+  const fireSeq = entries.filter((e) => e.gate_fired)
+  const idxTest = fireSeq.findIndex((e) => e.sub === 'task-test')
+  const idxCode = fireSeq.findIndex((e) => e.sub === 'task-code')
+  if (idxTest !== -1) {
+    if (fireSeq[idxTest]?.mandatory !== true) {
+      violations.push(
+        'the task-test fire entry lacks the mandatory: true marker — a generated /task plan ' +
+          'always marks the RED step; re-generate the plan with `harnessed gates task`',
+      )
+    }
+    if (idxCode !== -1 && idxTest > idxCode) {
+      violations.push(
+        'task-test is ordered after task-code — RED must precede the implementation step in a generated /task plan',
+      )
+    }
+    for (const sub of ['task-code', 'task-deliver']) {
+      if (
+        !fireSeq.some((e) => e.sub === sub) ||
+        plan.skip.some((s) => s.sub === sub || `task-${s.sub}` === sub)
+      ) {
+        violations.push(
+          `the mandatory TDD chain requires ${sub} in fire; it cannot be missing or skipped`,
+        )
+      }
+    }
+  }
+  const stray = fireSeq.find((e) => e.mandatory === true && e.sub !== 'task-test')
+  if (stray) {
+    violations.push(
+      `the mandatory marker appears on '${stray.sub}' — generated /task plans only mark task-test`,
+    )
+  }
+  return violations
 }
 
 // PARALLEL_MID_ANCHOR (imported): the ledger ARRAY position cannot be used for

@@ -1,7 +1,7 @@
 ---
 name: task-code
 description: |
-  按锁定的 spec 写子任务代码，并把进度写回 progress.md 以便跨 session 续跑。测试之前跑它。
+  按锁定的 spec 写子任务代码，并把进度写回 progress.md 以便跨 session 续跑。/task 链内这是唯一生产实现步 —— 排在必跑 RED 步（task-test）之后并记录 GREEN。
 trigger_phrases:
   - "code this subtask"
   - "task-code workflow"
@@ -42,6 +42,22 @@ Phase 01-code 根据 phase fact context 条件性 fire 2 个 mattpocock 招式�
 
 2 个触发条件 OR-chain，任 1 触发即 invoke 对应招式——互不排斥（对应 CLAUDE.md
 「mattpocock 招式按需召唤」模式，NOT exclusive）。无触发 = pure karpathy 心法 only。
+
+## Phase 92 — TDD 必跑链内的 GREEN 步
+
+这是 /task 链唯一生产实现步。链为 TDD 必跑时，RED 步（task-test）已写好失败测试：
+
+1. `harnessed prompt task-code` 在 RED 步被验收（done + 证据 verified + 完成 claim
+   complete + attempt-bound）之前**拒绝**发实现 prompt。失败 / 待定 / 未验收 /
+   `--force` 覆盖的 RED 都不作数 —— 没有交互式捷径。
+2. 对着失败测试写生产代码 —— 绝不改写 RED 步产出的测试文件来让它们通过。
+3. 重跑**同一批**测试，把 GREEN 记录（命令 + 实际通过结果）追加到**同一个**
+   `tdd-evidence.md`。`harnessed checkpoint complete task-code` 在证据文件同时携带
+   红绿两侧、且相对红色验收已变化之前拦下 —— `--force` **不能**覆盖。任务若真被
+   误判为必跑，逃生通道是 `harnessed checkpoint fail` + 用纠正后的 facts 重新规划，
+   而不是覆盖。
+
+低风险链整个跳过 task-test —— 以上都不适用。
 
 ## CodeGraph navigation (opt-in, v4.17.0)
 

@@ -12,5 +12,6 @@ steps:
       plan:
         fire:
           - { sub: task-code, mode: serial, order: 1 }
-        skip: []
+        skip:
+          - { sub: test, reason: 'gate judgments.tdd-gate.tdd-strongly-suggested.fires = false' }
   - checkpoint: { action: fail, sub: task-code, summary: simulated unrecoverable }

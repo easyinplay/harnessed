@@ -20,13 +20,22 @@ trigger_phrases:
 | order | sub | gate ref | mode | 触发条件 |
 | ----- | --- | -------- | ---- | ---------- |
 | 1 | `clarify` | `judgments.subtask-gate.brainstorming.fires` | serial | approaches ≥ 2 / core_algorithm / has_api_contract / error_cost=high |
-| 2 | `code` | （无条件 — karpathy 心法 always-on + mattpocock conditional route） | serial | 始终触发 |
-| 3 | `test` | `judgments.tdd-gate.tdd-strongly-suggested.fires` | serial | 核心业务 / 算法 / 数据处理 / 回归 risk / reliability (6 fires_when OR-chain) |
+| 2 | `test` | `judgments.tdd-gate.tdd-strongly-suggested.fires` + `mandatory: true` | serial | 核心业务 / 算法 / 数据处理 / 回归 risk / reliability / core_logic / algorithm 类型 — fires 即必跑（RED 步） |
+| 3 | `code` | （无条件 — karpathy 心法 always-on + mattpocock conditional route；唯一生产实现步，记录 GREEN） | serial | 始终触发 |
 | 4 | `deliver` | （无条件 — completion gate COMPLETE wrapper） | serial | 始终触发 |
 
 Engine runtime 通过 `runMasterOrchestrator` 按顺序 spawn 4 个子工作流阶段
-（依照 T3.5.W0.1：clarify → code → test → deliver）。K9 invariant 强制执行：每个 serial
+（依照 T3.5.W0.1：clarify → test → code → deliver）。K9 invariant 强制执行：每个 serial
 mode delegate 必须携带显式 `order`。每个 subtask 入口走一次此主控编排器。
+
+**Phase 92 — TDD 必跑 / RED 先行。** tdd-gate fires 时，`test` 是不可跳过的 RED 步：
+只写失败测试（生产代码是 `code` 的职责），排在 `code` 之前，且不能用 `--skip-sub`
+移除（skip 会被拒绝）。type 标签永远否决不了必跑信号 —— 高风险 CRUD 照样跑 TDD；
+无必跑信号的低风险 crud / ui_polish / docs_only 整个跳过 `test`，低风险链仍是
+clarify? → code → deliver。`harnessed prompt task-code` 在 RED 步被验收（done +
+verified + complete + attempt-bound）之前**拒绝**发实现 prompt；`harnessed checkpoint
+complete task-test` 在严格 RED 证据到位前拦下（`SKIPPED` 永不作数，`--force` 无法覆盖）；
+`harnessed checkpoint complete task-code` 在同一个 `tdd-evidence.md` 红上加绿之前拦下。
 
 ## 完成闸门正交 wrapper (D-10)
 
@@ -82,7 +91,7 @@ Sister `workflows/capabilities.yaml`:
         - 若被拦下,跑 `harnessed checkpoint fail <sub> --failing-tests <n>` 记录本次尝试;命中停机条件时它会打印 BUDGET-EXHAUSTED / NO-PROGRESS / BREAK-LOOP。
         - **仅当**这三者都未触发时才允许重 spawn。任一触发即停:重新收敛子任务范围、修掉阻塞点,或上报用户。绝不越过停机指令继续重 spawn。
      c. 若 sub 的输出含 `STATUS: NEEDS_CLARIFICATION` + 问题列表(从 `result_file` 读 —— 聊天消息可能永不到达):STOP,用 {{ host.ask_user }} 原样转达,把答案 append 进 spec,再重 spawn 同一 sub。
-     d. 当 `result_file` 携带完成标记时:Bash `harnessed checkpoint complete <sub> --result-file <result_file> --wait 60 --summary "<one-line>"`。fail-CLOSED —— 除非声明的 `artifacts_expected` 文件全部存在、TDD boundary 通过(证据非空 / 红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 `<promise>COMPLETE</promise>`(或结构化 COMPLETE 状态),否则拦下。`--wait 60` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。`--result <text>` 是内联变体;`--result-file` 优先且在 Windows 上引号安全。`result-wait-timeout` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;其它非零退出码即表示该 sub **未** done —— 重 spawn 补齐,或仅在刻意覆盖时传 `--force`(记录 `evidence_status=overridden`,是可审计的覆盖而非静默放行)。
+     d. 当 `result_file` 携带完成标记时:Bash `harnessed checkpoint complete <sub> --result-file <result_file> --wait 60 --summary "<one-line>"`。fail-CLOSED —— 除非声明的 `artifacts_expected` 文件全部存在、TDD boundary 通过(证据非空 / 所需的红色侧或红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 `<promise>COMPLETE</promise>`(或结构化 COMPLETE 状态),否则拦下。TDD 必跑链内 RED/GREEN 证据要求是硬闸门,`--force` **不能**覆盖。`--wait 60` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。`--result <text>` 是内联变体;`--result-file` 优先且在 Windows 上引号安全。`result-wait-timeout` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;其它非零退出码即表示该 sub **未** done —— 重 spawn 补齐,或仅在刻意覆盖非必跑闸门时传 `--force`(记录 `evidence_status=overridden`,是可审计的覆盖而非静默放行 —— 且它永远不算必跑 TDD 证据)。
      e. 若 complete 闸门拦下:Bash `harnessed checkpoint fail <sub> --failing-tests <n>` 记录本次尝试(该 sub 无测试时省略该 flag —— 回退用证据产物摘要作进展度量)。命中停机条件时它会打印 `BUDGET-EXHAUSTED`(已用尝试次数 vs `workflows/defaults.yaml ralph_max_iterations`)、`NO-PROGRESS`(连续 N 次无进展)或 `BREAK-LOOP`(该 sub 失败次数达阈值)。**仅当**三者都未触发时才允许重 spawn;任一触发即 STOP —— 重新收敛范围、修掉阻塞点或上报用户,并说明情况。
 6. 所有 fired subs `done`(或记录 `failed`)后,Bash `harnessed status --recover` 确认 ledger,并向用户报告 per-sub fired/skipped/done/failed 摘要。
 

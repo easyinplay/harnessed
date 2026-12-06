@@ -14,6 +14,7 @@ import {
   loadUserOverrides,
   type UserOverrideEntry,
 } from '../../../src/cli/lib/extract-user-overrides.js'
+import { resolveJudgmentGate } from '../../../src/workflow/judgmentResolver.js'
 
 const PACKAGE_ROOT = process.cwd()
 
@@ -81,17 +82,15 @@ describe('extractMatchedTriggers — Phase 3 keyword match (5 fixtures)', () => 
 
   it('F5. loadUserOverrides reads + validates real shipped yaml', async () => {
     const overrides = await loadUserOverrides(PACKAGE_ROOT)
-    // Wave 1 shipped 6 override entries
-    expect(overrides).toHaveLength(6)
-    const ids = overrides.map((o) => o.id).sort()
-    expect(ids).toEqual([
-      'arch-review',
-      'brainstorm',
-      'paranoid-review',
-      'phase-discuss',
-      'strategic-review',
-      'tdd',
-    ])
+    expect(overrides.map((o) => o.id)).toEqual(
+      expect.arrayContaining([
+        'arch-review',
+        'brainstorm',
+        'paranoid-review',
+        'phase-discuss',
+        'tdd',
+      ]),
+    )
     // Cross-validation echo — arch-review trigger points to stage-routing per
     // 灰区 #2 Option C resolution (not architecture-gate which doesn't exist).
     const archReview = overrides.find((o) => o.id === 'arch-review')
@@ -102,5 +101,63 @@ describe('extractMatchedTriggers — Phase 3 keyword match (5 fixtures)', () => 
     // per 灰区 #1/#3 Option A resolution (not non-existent gray-areas entry).
     const phaseDiscuss = overrides.find((o) => o.id === 'phase-discuss')
     expect(phaseDiscuss?.triggers).toContain('judgments.phase-gate.gsd-discuss-phase.fires')
+  })
+})
+
+const strategicGates = ['strategic-tier-delegate', 'office-hours', 'plan-ceo-review']
+
+function strategicDecisions(phase: object, user_overrides: string[] = []) {
+  return Promise.all(
+    strategicGates.map((gate) =>
+      resolveJudgmentGate(
+        `judgments.strategic-gate.${gate}.fires`,
+        { phase, user_overrides },
+        PACKAGE_ROOT,
+      ),
+    ),
+  )
+}
+
+describe('independent strategic gates', () => {
+  it.each([
+    ['new feature', { type: 'new_feature', is_major_release: false }, [true, true, false]],
+    ['major release', { type: 'continuing_phase', is_major_release: true }, [true, false, true]],
+    ['new project', { type: 'new_project', is_major_release: false }, [true, true, true]],
+    ['bug fix', { type: 'bug_fix', is_major_release: false }, [false, false, false]],
+  ])('%s routes only to the default gates that fire', async (_scenario, phase, expected) => {
+    expect(await strategicDecisions(phase)).toEqual(expected)
+  })
+
+  it.each([
+    ['Please run `/office-hours`.', [true, true, false]],
+    ['Could you run /plan-ceo-review?', [true, false, true]],
+    ['`/office-hours` is mentioned in the guide.', [false, false, false]],
+    ['Example:\n```sh\nrun /office-hours\n```', [false, false, false]],
+    ['请先跑 /plan-ceo-review。', [true, false, true]],
+    ['/office-hours', [true, true, false]],
+    ['Run /office-hours and /plan-ceo-review.', [true, true, true]],
+    ['先跑 office-hours，再跑 plan-ceo-review。', [true, true, true]],
+    ['跑 /office-hours，跑 /plan-ceo-review。', [true, true, true]],
+    ['> Example only. Run /office-hours.', [false, false, false]],
+    ['Run /office-hours, not /plan-ceo-review.', [true, true, false]],
+    ['Fix the link to `/office-hours` and `/plan-ceo-review`.', [false, false, false]],
+    ['The documentation says to run /office-hours.', [false, false, false]],
+    ['The `strategic tier` mentions CEO Review.', [false, false, false]],
+    ['请解释战略层的 office-hours 和 plan-ceo-review。', [false, false, false]],
+    ['Do not run /plan-ceo-review.', [false, false, false]],
+    ['Run /office-hours-notes.', [false, false, false]],
+  ])('routes explicit requests only: %s', async (text, expected) => {
+    const overrides = await loadUserOverrides(PACKAGE_ROOT)
+    const phase = { type: 'bug_fix', is_major_release: false }
+    expect(await strategicDecisions(phase, extractMatchedTriggers(text, overrides))).toEqual(
+      expected,
+    )
+  })
+
+  it('still uses substring matching for nonstrategic overrides', async () => {
+    const overrides = await loadUserOverrides(PACKAGE_ROOT)
+    expect(
+      extractMatchedTriggers('Fix a link to plan-eng-review and office-hours.', overrides),
+    ).toEqual(['judgments.stage-routing.plan-architecture-delegate.fires'])
   })
 })

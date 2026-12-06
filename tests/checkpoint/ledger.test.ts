@@ -9,6 +9,7 @@ import {
   nextPending,
   reopenSub,
   seedLedger,
+  taskPlanViolations,
 } from '../../src/checkpoint/ledger.js'
 import type { SubProgressEntryType } from '../../src/checkpoint/schema/currentWorkflow.v1.js'
 
@@ -84,6 +85,22 @@ describe('seedLedger', () => {
 
   it('returns an empty ledger for an empty plan', () => {
     expect(seedLedger({ fire: [], skip: [] })).toEqual([])
+  })
+
+  it('Phase 92 — persists mandatory:true from the fire entry; absent otherwise', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', gate: 'tdd-gate', mode: 'serial', order: 2, mandatory: true },
+        { sub: 'task-code', mode: 'serial', order: 3 },
+      ],
+      skip: [],
+    }
+    const led = seedLedger(plan)
+    const bySub = new Map(led.map((e) => [e.sub, e]))
+    expect(bySub.get('task-test')?.mandatory).toBe(true)
+    // non-mandatory entries must not carry the key at all (verbatim ledger diffs)
+    expect(bySub.get('task-code')).not.toHaveProperty('mandatory')
   })
 })
 
@@ -349,5 +366,138 @@ describe('reopenSub (4.38.0 — verify sends a sub back for rework)', () => {
     const e = reopenSub(entries, 'impl', 'r')[0]
     expect(e?.status).toBe('pending')
     expect(e?.fail_count).toBe(3)
+  })
+})
+
+// ── taskPlanViolations (Phase 92 — generated-plan structural consistency) ──
+
+describe('taskPlanViolations', () => {
+  const mandatoryPlan: GatesPlan = {
+    master: 'task',
+    fire: [
+      { sub: 'task-clarify', mode: 'serial', order: 1 },
+      { sub: 'task-test', mode: 'serial', order: 2, mandatory: true, gate: 'tdd-gate' },
+      { sub: 'task-code', mode: 'serial', order: 3 },
+      { sub: 'task-deliver', mode: 'serial', order: 4 },
+    ],
+    skip: [],
+  }
+
+  it('a consistent generated mandatory plan has no violations', () => {
+    expect(taskPlanViolations(mandatoryPlan)).toEqual([])
+  })
+
+  it('accepts a low-risk task-test skip with the planner’s gate=false reason', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-code', mode: 'serial', order: 3 },
+        { sub: 'task-deliver', mode: 'serial', order: 4 },
+      ],
+      skip: [
+        { sub: 'task-clarify', reason: 'gate brainstorming = false' },
+        {
+          sub: 'task-test',
+          reason: 'gate judgments.tdd-gate.tdd-strongly-suggested.fires = false',
+        },
+      ],
+    }
+    expect(taskPlanViolations(plan)).toEqual([])
+  })
+
+  it('REJECTS a fired task-test without the mandatory marker', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', mode: 'serial', order: 2 },
+        { sub: 'task-code', mode: 'serial', order: 3 },
+      ],
+      skip: [],
+    }
+    const v = taskPlanViolations(plan)
+    expect(v.length).toBeGreaterThan(0)
+    expect(v.join(' ')).toMatch(/mandatory/)
+  })
+
+  it('REJECTS a mandatory RED step ordered AFTER task-code', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-code', mode: 'serial', order: 2 },
+        { sub: 'task-test', mode: 'serial', order: 3, mandatory: true },
+      ],
+      skip: [],
+    }
+    const v = taskPlanViolations(plan)
+    expect(v.length).toBeGreaterThan(0)
+    expect(v.join(' ')).toMatch(/order|before|after/i)
+  })
+
+  it('REJECTS a mandatory chain with no task-code anywhere (incomplete chain)', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', mode: 'serial', order: 2, mandatory: true },
+        { sub: 'task-deliver', mode: 'serial', order: 4 },
+      ],
+      skip: [],
+    }
+    const v = taskPlanViolations(plan)
+    expect(v.length).toBeGreaterThan(0)
+    expect(v.join(' ')).toMatch(/task-code|incomplete/i)
+  })
+
+  it('rejects task-code in skip on a mandatory chain', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', mode: 'serial', order: 2, mandatory: true },
+        { sub: 'task-deliver', mode: 'serial', order: 4 },
+      ],
+      skip: [
+        { sub: 'task-code', reason: 'skipped via skip_subs (done interactively in main session)' },
+      ],
+    }
+    expect(taskPlanViolations(plan).join(' ')).toMatch(/mandatory.*task-code/)
+  })
+
+  it('REJECTS a stray mandatory marker on a non-test entry', () => {
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', mode: 'serial', order: 2, mandatory: true },
+        { sub: 'task-code', mode: 'serial', order: 3, mandatory: true },
+      ],
+      skip: [],
+    }
+    const v = taskPlanViolations(plan)
+    expect(v.length).toBeGreaterThan(0)
+    expect(v.join(' ')).toMatch(/task-test|marker|mandatory/i)
+  })
+
+  it('plans without task-chain entries are out of scope (other masters untouched)', () => {
+    const plan: GatesPlan = {
+      master: 'plan',
+      fire: [{ sub: 'phase', mode: 'serial', order: 1 }],
+      skip: [{ sub: 'architecture', reason: 'not complex' }],
+    }
+    expect(taskPlanViolations(plan)).toEqual([])
+  })
+
+  it('the seeded sequence decides order even without explicit order fields', () => {
+    // unordered fire entries keep input position — test ahead of code is consistent
+    const plan: GatesPlan = {
+      master: 'task',
+      fire: [{ sub: 'task-test', mandatory: true }, { sub: 'task-code' }, { sub: 'task-deliver' }],
+      skip: [],
+    }
+    expect(taskPlanViolations(plan)).toEqual([])
+    // …but input order with code first is a violation even without explicit orders
+    const flipped: GatesPlan = {
+      master: 'task',
+      fire: [{ sub: 'task-code' }, { sub: 'task-test', mandatory: true }, { sub: 'task-deliver' }],
+      skip: [],
+    }
+    expect(taskPlanViolations(flipped).length).toBeGreaterThan(0)
   })
 })

@@ -478,6 +478,50 @@ export function registerPrompt(program: Command): void {
         '../checkpoint/state.js'
       )
       const workflow = await readCurrentWorkflow(true)
+      // Phase 92 — RED before implementation. When the ledger carries a
+      // mandatory TDD chain, the implementation prompt may only be issued after
+      // an ACCEPTED RED: done + evidence verified + completion claim complete +
+      // attempt-bound. A failed, pending, unaccepted or --force-overridden RED
+      // is not evidence, so the dispatch is refused instead of silently
+      // producing implementation work the chain cannot accept. Legacy chains
+      // without the mandatory marker are unaffected.
+      if (workflow) {
+        const tm = await import('../checkpoint/tddMandatory.js')
+        const entries = workflow.sub_progress ?? []
+        if (sub === tm.TDD_GREEN_SUB && tm.mandatoryRedEntry(entries)) {
+          const violations = tm.verifyAcceptedRed(tm.mandatoryRedEntry(entries))
+          if (violations.length > 0) {
+            console.error(
+              `[harnessed] prompt ${sub} REFUSED — the mandatory TDD chain has no accepted RED:\n` +
+                violations.map((v) => `  - ${v}`).join('\n') +
+                '\nComplete the RED step first: `harnessed prompt task-test` → spawn → ' +
+                '`harnessed checkpoint complete task-test --result-file <path>`. ' +
+                'If the task is genuinely not TDD-mandatory, fail the sub and re-plan with corrected facts.',
+            )
+            process.exit(1)
+            return
+          }
+        }
+        // Phase 92 — the delivery invariant at the dispatch point: in a
+        // mandatory chain the deliver prompt may only be issued after a
+        // verified GREEN from the required implementation step. Ledger-scoped
+        // (the strict GREEN evaluation already ran at task-code acceptance);
+        // legacy chains without the marker are unaffected.
+        if (sub === tm.TDD_DELIVER_SUB && tm.mandatoryRedEntry(entries)) {
+          const violations = tm.verifyAcceptedGreen(entries)
+          if (violations.length > 0) {
+            console.error(
+              `[harnessed] prompt ${sub} REFUSED — the mandatory TDD chain has no verified GREEN:\n` +
+                violations.map((v) => `  - ${v}`).join('\n') +
+                '\nComplete the implementation step first: `harnessed prompt task-code` → spawn → ' +
+                '`harnessed checkpoint complete task-code --result-file <path>`. ' +
+                'If the task is genuinely not TDD-mandatory, fail the sub and re-plan with corrected facts.',
+            )
+            process.exit(1)
+            return
+          }
+        }
+      }
       const sameRun = (current: CurrentWorkflowV1Type | null) =>
         current !== null &&
         current.started_at === workflow?.started_at &&

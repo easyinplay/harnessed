@@ -300,7 +300,7 @@ const FACT_HINTS: Record<string, string> = {
     'true if the phase builds an AI system that needs an AI-SPEC.md design contract.',
   // subtask tier
   'subtask.type':
-    "Subtask kind: 'crud' | 'core_logic' | 'algorithm' | 'ui_polish' | 'docs_only' | 'single_command_query' | 'standard_lib_call'. The first, last and 'ui_polish'/'docs_only' are what legitimately skip brainstorming / TDD.",
+    "Subtask kind: 'crud' | 'core_logic' | 'algorithm' | 'ui_polish' | 'docs_only' | 'single_command_query' | 'standard_lib_call'. 'core_logic'/'algorithm' make TDD mandatory by themselves; 'crud'/'ui_polish'/'docs_only' skip brainstorming and stay TDD-exempt ONLY when no mandatory signal (core logic / algorithm / data processing / high regression risk / reliability) is present — the label never vetoes a mandatory signal.",
   'subtask.lines':
     'Rough size of the change in lines (derived from git when a diff exists; estimate it if nothing is written yet). <20 is the trivial-change skip.',
   'subtask.approaches':

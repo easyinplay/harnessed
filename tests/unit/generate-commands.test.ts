@@ -13,7 +13,16 @@
 //           overwrite (v3.4.4 marker overwritten, v3.4.3 signature overwritten,
 //           user-authored preserved) + argument-hint frontmatter master/sub.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { writeFile as writeFileAsync } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -198,6 +207,36 @@ describe('generateCommandFile — v4.0 body shape', () => {
     expect(content).not.toContain('harnessed run verify --task-stdin')
     expect(content).not.toMatch(/SlashCommand tool/)
     expect(content).not.toMatch(/Task tool to spawn/)
+  })
+})
+
+describe('task-clarify rendered strategic guidance', () => {
+  it('assigns separate strategic criteria in the generated command', () => {
+    const { content } = generateCommandFile('task-clarify', SUB_PROMPT, CAPS, new Set(), new Set())
+    expect(content).toContain('`/office-hours` for a new project, milestone, or feature')
+    expect(content).toContain('`/plan-ceo-review` for a new project or major release')
+    expect(content).toContain('An explicit request overrides only the named gate')
+  })
+
+  it('assigns separate strategic criteria in both generated SKILL locales', () => {
+    const scripts = join(tmpRoot, 'scripts')
+    const clarify = join(tmpRoot, 'workflows', 'task', 'clarify')
+    const script = 'rewrite-skill-invoke-sections.mjs'
+    mkdirSync(scripts)
+    mkdirSync(clarify, { recursive: true })
+    copyFileSync(join(process.cwd(), 'scripts', script), join(scripts, script))
+    for (const file of ['SKILL.md', 'SKILL.zh-Hans.md']) {
+      writeFileSync(join(clarify, file), '# task-clarify\n')
+    }
+    execFileSync(process.execPath, [join(scripts, script)], { cwd: tmpRoot })
+    const en = readFileSync(join(clarify, 'SKILL.md'), 'utf8')
+    const zh = readFileSync(join(clarify, 'SKILL.zh-Hans.md'), 'utf8')
+    expect(en).toContain('`/office-hours` for a new project, milestone, or feature')
+    expect(en).toContain('`/plan-ceo-review` for a new project or major release')
+    expect(en).toContain('An explicit request overrides only the named gate')
+    expect(zh).toContain('新项目、新里程碑或新功能跑 gstack `/office-hours`')
+    expect(zh).toContain('新项目或重大发布跑 `/plan-ceo-review`')
+    expect(zh).toContain('用户明确要求只覆盖点名的门')
   })
 })
 

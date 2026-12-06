@@ -20,7 +20,7 @@
       "kind": "gates",
       "exitCode": 0,
       "stdout": [
-        "{\n  \"master\": \"task\",\n  \"fire\": [\n    {\n      \"sub\": \"task-clarify\",\n      \"order\": 1,\n      \"mode\": \"serial\",\n      \"gate\": \"judgments.subtask-gate.brainstorming.fires\"\n    },\n    {\n      \"sub\": \"task-code\",\n      \"order\": 2,\n      \"mode\": \"serial\"\n    },\n    {\n      \"sub\": \"task-test\",\n      \"order\": 3,\n      \"mode\": \"serial\",\n      \"gate\": \"judgments.tdd-gate.tdd-strongly-suggested.fires\"\n    },\n    {\n      \"sub\": \"task-deliver\",\n      \"order\": 4,\n      \"mode\": \"serial\"\n    }\n  ],\n  \"skip\": [],\n  \"parallelism\": {\n    \"escalate_to_teams\": false,\n    \"reason\": null,\n    \"teams_active\": true,\n    \"result_contract\": \"result-file\",\n    \"bounded_wait\": true,\n    \"transport\": \"subagent\"\n  }\n}"
+        "{\n  \"master\": \"task\",\n  \"fire\": [\n    {\n      \"sub\": \"task-clarify\",\n      \"order\": 1,\n      \"mode\": \"serial\",\n      \"gate\": \"judgments.subtask-gate.brainstorming.fires\"\n    },\n    {\n      \"sub\": \"task-test\",\n      \"order\": 2,\n      \"mode\": \"serial\",\n      \"gate\": \"judgments.tdd-gate.tdd-strongly-suggested.fires\",\n      \"mandatory\": true\n    },\n    {\n      \"sub\": \"task-code\",\n      \"order\": 3,\n      \"mode\": \"serial\"\n    },\n    {\n      \"sub\": \"task-deliver\",\n      \"order\": 4,\n      \"mode\": \"serial\"\n    }\n  ],\n  \"skip\": [],\n  \"parallelism\": {\n    \"escalate_to_teams\": false,\n    \"reason\": null,\n    \"teams_active\": true,\n    \"result_contract\": \"result-file\",\n    \"bounded_wait\": true,\n    \"transport\": \"subagent\"\n  }\n}"
       ],
       "stderr": []
     },

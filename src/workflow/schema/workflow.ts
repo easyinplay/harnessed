@@ -65,6 +65,13 @@ export const DelegationClause = Type.Object(
     // missing trigger / no skips_when) ⇒ no veto, so a broken skip expression can
     // never silently delete a governance step (src/workflow/skipGate.ts).
     skip_gate: Type.Optional(Type.String()),
+    // Phase 92 — when true AND the clause's gate fires, the sub is MANDATORY:
+    // --skip-sub / skip_subs cannot remove it (refused in both engines), and
+    // the gates plan fire entry carries `mandatory: true` so the decision
+    // persists into the sub-progress ledger for evidence enforcement.
+    // Meaningless on unconditional clauses (they fire regardless) and when the
+    // gate evaluates false (nothing fired, nothing to enforce).
+    mandatory: Type.Optional(Type.Boolean()),
     mode: Type.Optional(Type.Union([Type.Literal('parallel'), Type.Literal('serial')])),
     order: Type.Optional(Type.Number()), // serial-only: explicit ordering (K9 mitigation enforced in check-workflow-schema)
   },

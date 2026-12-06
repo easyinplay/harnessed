@@ -1,14 +1,26 @@
 # workflows/task/auto/workflow.yaml — Phase v3.0-3.5 W1 T3.5.W1.3
 #
-# Stage ③ Task master orchestrator — 串行 invoke 4 sub per subtask (clarify → code → test → deliver)
+# Stage ③ Task master orchestrator — 串行 invoke 4 sub per subtask (clarify → test → code → deliver)
 # per bundled Execute-stage cadence + RESEARCH-workflows § Area 2。
 # completion-gate COMPLETE wrapper 在 deliver phase 内 (D-10 orthogonal wrapper not master concern)。
-# tdd-gate conditional fire on test sub (sister task/test/workflow.yaml gate
-# judgments.tdd-gate.tdd-strongly-suggested.fires)。
+#
+# Phase 92 — TDD mandatory + RED-before-implementation reorder:
+#   - test moved BEFORE code: when the tdd-gate fires, the chain is MANDATORY and
+#     task-test is the RED step (write failing tests only); task-code is the sole
+#     production-implementation step and records GREEN. When the gate does NOT
+#     fire (low-risk crud / ui_polish / docs_only with no mandatory signal) the
+#     test sub is skipped entirely and the chain is still clarify? → code → deliver.
+#   - the test clause is declared `mandatory: true`: a fired mandatory sub cannot
+#     be removed by --skip-sub / skip_subs (src/cli/gates.ts + masterOrchestrator
+#     refuse the skip), and the fire entry carries the marker into the ledger so
+#     checkpoint/prompt enforce the RED/GREEN evidence chain.
+#   - the old tdd-gate skip veto is gone: a type label can no longer override a
+#     mandatory signal (high-risk CRUD still runs TDD); exemption is automatic
+#     when no mandatory signal exists, because fires_when is already false.
 #
 # Sister refs:
 #   - workflows/judgments/subtask-gate.yaml — brainstorming trigger (clarify)
-#   - workflows/judgments/tdd-gate.yaml — tdd-strongly-suggested trigger (test conditional)
+#   - workflows/judgments/tdd-gate.yaml — tdd-strongly-suggested trigger (test conditional + mandatory)
 #   - workflows/task/{clarify,code,test,deliver}/workflow.yaml — 4 sub-workflow Phase 3.4 SHIPPED
 #   - workflows/capabilities.yaml — superpowers-brainstorming + tdd + grill-with-docs +
 #     improve-codebase-architecture + diagnose + completion-gate + planning-with-files
@@ -18,15 +30,16 @@
 # Master invariant (per WorkflowSchemaV3 runtime + check-workflow-schema.mjs K9):
 #   - phases 缺省 (master only has delegates_to[])
 #   - 4 delegates_to mode serial — 必带 explicit order (K9 invariant T3.3.W0.10)
-#   - clarify conditional (subtask-gate brainstorming) + code/deliver unconditional + test conditional (tdd-gate)
+#   - clarify conditional (subtask-gate brainstorming) + code/deliver unconditional + test conditional+mandatory (tdd-gate)
 
 schema_version: harnessed.workflow.v3
 workflow: task
 description: |
-  Stage ③ Task master orchestrator — 串行 invoke 4 sub per subtask (clarify → code → test → deliver);
+  Stage ③ Task master orchestrator — 串行 invoke 4 sub per subtask (clarify → test → code → deliver);
   completion-gate COMPLETE wrapper 在 deliver phase 内 (D-10 orthogonal wrapper not master concern)。
-  tdd-gate conditional fire on test sub (核心业务 / 算法 / 数据处理 / 回归 risk high / reliability
-  required, 6 fires_when OR-chain; bundled tdd-gate judgment)。execute-task 每个 subtask 入口走一次。
+  tdd-gate conditional+mandatory fire on test sub (核心业务 / 算法 / 数据处理 / 回归 risk high /
+  reliability required / core_logic / algorithm 类型, fires_when OR-chain; fires 即必跑,
+  RED 先于实现)。execute-task 每个 subtask 入口走一次。
 
 disciplines_applied: [karpathy, output-style, language, operational, priority, protocols]
 tools_available:
@@ -48,13 +61,15 @@ delegates_to:
     skip_gate: judgments.subtask-gate.brainstorming.skips
     mode: serial
     order: 1
-  - sub: code
-    mode: serial
-    order: 2
   - sub: test
     gate: judgments.tdd-gate.tdd-strongly-suggested.fires
-    # T2.1 D-5 — tdd-gate's declared skips (crud / ui_polish / docs_only).
-    skip_gate: judgments.tdd-gate.tdd-strongly-suggested.skips
+    # Phase 92 — fires 即 mandatory: the RED step, ordered BEFORE code. No
+    # skip_gate — a type label cannot veto a mandatory signal; exemption is
+    # automatic when the chain has no mandatory signal (gate simply false).
+    mandatory: true
+    mode: serial
+    order: 2
+  - sub: code
     mode: serial
     order: 3
   - sub: deliver

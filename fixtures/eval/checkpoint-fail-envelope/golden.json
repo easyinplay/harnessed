@@ -35,6 +35,12 @@
         "order": 1,
         "fail_count": 1,
         "attempt_budget": 20
+      },
+      {
+        "sub": "test",
+        "status": "skipped",
+        "gate_fired": false,
+        "reason": "gate judgments.tdd-gate.tdd-strongly-suggested.fires = false"
       }
     ]
   }

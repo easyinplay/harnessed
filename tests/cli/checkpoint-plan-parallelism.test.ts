@@ -141,6 +141,21 @@ describe('Phase 86 — checkpoint plan parsing keeps the transport contract', ()
     expect(plan?.parallelism).toBeUndefined()
   })
 
+  it('Phase 92 — the mandatory marker on a fire entry survives the parse', async () => {
+    const plan = await parsePlan(
+      JSON.stringify({
+        master: 'task',
+        fire: [
+          { sub: 'task-test', mode: 'serial', order: 2, gate: 'x', mandatory: true },
+          { sub: 'task-code', mode: 'serial', order: 3 },
+        ],
+        skip: [],
+      }),
+    )
+    expect(plan?.fire[0]?.mandatory).toBe(true)
+    expect(plan?.fire[1]).not.toHaveProperty('mandatory')
+  })
+
   it('unknown parallelism keys are dropped — the --plan JSON is untrusted input', async () => {
     const plan = await parsePlan(
       JSON.stringify({

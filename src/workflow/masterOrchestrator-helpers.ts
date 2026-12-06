@@ -53,6 +53,7 @@ export const defaultSpawnDriver: SpawnDriver = async (
   subName,
   _context,
   packageRoot,
+  taskTdd,
 ) => {
   const subYamlPath = resolveSubYamlPath(masterName, subName, packageRoot)
   // Path A — recursive runWorkflow at sub yaml (in-process). K8: engine shares 1
@@ -75,6 +76,7 @@ export const defaultSpawnDriver: SpawnDriver = async (
       packageRoot,
       gateContext: _context,
       subOf: masterName,
+      ...(taskTdd ? { taskTdd } : {}),
     },
   )
   if (result.status === 'failed') {

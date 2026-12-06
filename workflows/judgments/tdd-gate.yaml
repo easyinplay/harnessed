@@ -1,7 +1,22 @@
 # workflows/judgments/tdd-gate.yaml
-# TDD 判据 — bundled judgment (Execute-stage TDD: red-green-refactor strongly recommended for core logic / algorithms / high-reliability)
-# Pairs with: superpowers:test-driven-development skill (alias mattpocock /tdd per D-13; when capability available)
-# Phase v2.0-2.3 Wave 0 T2.3.W0.2 ship per D-13 (6 fires + 3 skips)
+# TDD 判据 — bundled judgment (Execute-stage TDD: red-green-refactor MANDATORY for
+# core logic / algorithms / data processing / high regression risk / high reliability)
+# Pairs with: superpowers:test-driven-development skill (alias mattpocock /tdd per D-13;
+# when capability available)
+#
+# Phase 92 — TDD upgraded from "strongly suggested" to MANDATORY:
+#   - any hit of the fires_when OR-chain (now including the explicit
+#     core_logic / algorithm subtask types) is a MANDATORY signal. When the gate
+#     fires, the test sub is the non-skippable RED step of the /task chain and
+#     runs BEFORE task-code (workflows/task/auto/workflow.yaml).
+#   - the type label can NO LONGER veto a mandatory signal: high-risk CRUD still
+#     runs TDD. The old `skips_when` (type in [crud, ui_polish, docs_only]) is
+#     removed because it was exactly that veto — low-risk crud / ui_polish /
+#     docs_only stay exempt the honest way: with no mandatory signal the
+#     fires_when chain is already false, so the gate itself does not fire.
+#   - missing information must not silently skip: judgement-call facts left null
+#     keep the firing-side defaults (src/cli/lib/gateContext.ts), so an unknown
+#     subtask is treated as mandatory rather than silently exempt.
 
 schema_version: harnessed.judgment.v1
 
@@ -10,8 +25,8 @@ triggers:
     description: |
       superpowers:test-driven-development (red-green-refactor) — 子任务为
       核心业务逻辑 / 算法 / 数据处理, 或回归 bug 风险高, 或需要高可靠性时
-      强烈建议开启 TDD。Alias /tdd (mattpocock-skills) 可替代。
-    fires_when: "subtask.is_core_business_logic == true or subtask.is_algorithm == true or subtask.is_data_processing == true or subtask.regression_risk == 'high' or subtask.reliability_required == true"
-    skips_when: "subtask.type in ['crud', 'ui_polish', 'docs_only']"
+      必跑 TDD (Phase 92 起从强烈建议升级为必须; fires 即 mandatory,
+      type 标签不再能否决必跑信号)。Alias /tdd (mattpocock-skills) 可替代。
+    fires_when: "subtask.is_core_business_logic == true or subtask.is_algorithm == true or subtask.is_data_processing == true or subtask.regression_risk == 'high' or subtask.reliability_required == true or subtask.type in ['core_logic', 'algorithm']"
     invokes:
       - capability: tdd

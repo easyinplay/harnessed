@@ -361,7 +361,7 @@ it('requires a fresh dispatch after adoption by a new host and slot', async () =
 const handoffPlan = JSON.stringify({
   master: 'task',
   fire: [{ sub, order: 0, mode: 'serial' }],
-  skip: [],
+  skip: [{ sub: 'test', reason: 'gate judgments.tdd-gate.tdd-strongly-suggested.fires = false' }],
 })
 const startHandoff = (...args: string[]) =>
   checkpointCli('checkpoint', 'start', 'task', '--handoff-ready', ...args)

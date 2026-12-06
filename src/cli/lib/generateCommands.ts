@@ -261,7 +261,7 @@ function buildInteractiveBody(name: string, prompt: RolePrompt): string {
     // layout (phase-0-discuss/ etc.) on fresh projects with no ROADMAP.
     `0. New-project bootstrap — if \`.planning/ROADMAP.md\` does not exist: invoke \`/gsd-new-project\` when available; otherwise create a minimal \`ROADMAP.md\` (one table row per phase), \`STATE.md\` (digest, <100 lines), and \`REQUIREMENTS.md\` (numbered acceptance criteria) before continuing.`,
     `1. Evaluate the clarification criteria for "$ARGUMENTS":`,
-    `   - Strategic layer: new feature / new milestone / unclear business scope → run gstack \`/office-hours\` + \`/plan-ceo-review\``,
+    `   - Strategic layer: evaluate each gate independently. Run gstack \`/office-hours\` for a new project, milestone, or feature; run \`/plan-ceo-review\` for a new project or major release. An explicit request overrides only the named gate; a mention is not a request. Run both only when both fire.`,
     `   - Phase layer: ≥2 open implementation decisions / unclear cross-phase API contract → run GSD \`/gsd-discuss-phase\``,
     `   - Subtask layer: ≥2 distinct approaches / core algorithm / API contract design / high error cost → run superpowers brainstorming`,
     `2. For each layer that fires, hold the dialogue with the user (use {{ host.ask_user }} for option-style decisions). Lock every open decision.`,

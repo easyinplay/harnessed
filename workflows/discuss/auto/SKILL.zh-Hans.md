@@ -56,7 +56,7 @@ Sister `workflows/capabilities.yaml`:
    - `STATE.md`:`# STATE (digest — 保持 <100 行)` + `current: phase 01-<slug> / stage discuss` + `next: <动作>`
    - `REQUIREMENTS.md`:`# Requirements` + 编号行 `- R1: <可验证的验收标准>`
 1. 对 "$ARGUMENTS" 评估澄清判据:
-   - **战略层** —— 新功能 / 新 milestone / 商业 scope 不清 → gstack `/office-hours` + `/plan-ceo-review`
+   - **战略层：** 独立判断两个门。新项目、新里程碑或新功能跑 gstack `/office-hours`；新项目或重大发布跑 `/plan-ceo-review`。用户明确要求只覆盖点名的门；仅提及名称不算请求。两个门都触发才都跑。
    - **Phase 层** —— ≥2 个 open implementation decision / 跨 phase API contract 不清 → GSD `/gsd-discuss-phase`
    - **子任务层** —— ≥2 个不同方案 / 核心算法 / API contract 设计 / 高错误成本 → superpowers brainstorming
 2. 对每个 fire 的层与用户对话(option 型决策用 {{ host.ask_user }}),锁定每个 open decision。blocking 集锁定后,把 deferrable 集以单轮批量 {{ host.ask_user }} 转达给用户(各项 agent 推荐默认值预选)—— 仅当用户明确再次推迟才可跳过该项;deferrable 项绝不允许在用户未见的情况下被 resolve。

@@ -16,9 +16,8 @@ trigger_phrases:
 
 ## Overview
 
-3-phase sub-workflow mapping CLAUDE.md "Stage ①.a 战略层 — 新功能启动前强制 🔒"
-onto harnessed runtime (Phase v3.0-3.4 W0.1 — D-04 Stage ① Discuss 三层 + D-12 gstack
-治理关卡 + Pattern A sub-workflow ship)。
+This sub-workflow evaluates two independent gstack governance gates, then persists any decisions.
+`/office-hours` clarifies business scope and user value. `/plan-ceo-review` reviews product positioning and scope.
 
 | phase | id | upstream | model | capability / invokes | gate / artifacts |
 | ----- | -- | -------- | ----- | -------------------- | ---------------- |
@@ -58,7 +57,7 @@ spawn it, and do NOT improvise: follow these steps so the locked spec is persist
 execution stages.
 
 1. Evaluate the clarification criteria for "$ARGUMENTS":
-   - **Strategic** — new feature / milestone / unclear business scope → gstack `/office-hours` + `/plan-ceo-review`
+   - **Strategic:** Evaluate each gate independently. Run gstack `/office-hours` for a new project, milestone, or feature; run `/plan-ceo-review` for a new project or major release. An explicit request overrides only the named gate; a mention is not a request. Run both only when both fire.
    - **Phase** — ≥2 open implementation decisions / unclear cross-phase API contract → GSD `/gsd-discuss-phase`
    - **Subtask** — ≥2 distinct approaches / core algorithm / API contract design / high error cost → superpowers brainstorming
 2. For each layer that fires, hold the dialogue with the user (use {{ host.ask_user }} for option-style decisions) and lock every open decision.

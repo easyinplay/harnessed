@@ -44,6 +44,24 @@ describe('expandNestedMaster — issue #22', () => {
     expect(result.entries.at(-1)).toEqual({ ...rootLedger().at(-1), order: 5 })
   })
 
+  it('Phase 92 — the mandatory marker survives nested expansion into a parent chain', () => {
+    const mandatoryPlan: GatesPlan = {
+      master: 'task',
+      fire: [
+        { sub: 'task-test', mode: 'serial', order: 2, mandatory: true },
+        { sub: 'task-code', mode: 'serial', order: 3 },
+      ],
+      skip: [],
+    }
+    const result = expandNestedMaster(rootLedger(), 'task', mandatoryPlan)
+    expect(result.matched).toBe(true)
+    const testEntry = result.entries.find((entry) => entry.sub === 'task-test')
+    expect(testEntry?.mandatory).toBe(true)
+    expect(result.entries.find((entry) => entry.sub === 'task-code')).not.toHaveProperty(
+      'mandatory',
+    )
+  })
+
   it('renumbers the expanded ledger with stable integer sequence positions', () => {
     const result = expandNestedMaster(rootLedger(), 'plan', plan)
 

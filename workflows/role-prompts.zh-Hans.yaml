@@ -90,12 +90,14 @@ prompts:
     specialist: "Stage 3 task 分发器"
     responsibility: |
       逐子任务串行链:`/task-clarify`(视情况 brainstorming)→
-      `/task-code`(karpathy 4 心法 + mattpocock 视情况招式)→
-      `/task-test`(强烈建议的 TDD 关卡)→ `/task-deliver`(完成门:
-      逐字 COMPLETE)。每个子任务重新进入一遍。
+      `/task-test`(必跑 TDD 关卡 —— fires 即必跑,此为不可跳过的 RED 步:
+      先写失败测试,再有任何实现)→ `/task-code`(karpathy 4 心法 +
+      mattpocock 视情况招式;唯一生产实现步,记录 GREEN)→
+      `/task-deliver`(完成门:逐字 COMPLETE)。低风险链整个跳过
+      task-test,低风险路径仍是 clarify? → code → deliver。每个子任务重新进入一遍。
     checklist: []
     severity: "逐子任务 4 步串行关卡"
-    description: "Stage 3 Task master — 逐子任务 clarify→code→test→deliver 链(deliver 处走完成门)。"
+    description: "Stage 3 Task master — 逐子任务 clarify→test(RED)→code(GREEN)→deliver 链(gate fires 时 TDD 必跑;deliver 处走完成门)。"
 
   verify:
     primary_cap: ""
@@ -348,11 +350,15 @@ prompts:
     responsibility: |
       在 karpathy 4 心法(Think Before Coding / Simplicity First /
       Surgical Changes / Goal-Driven Execution)约束下实现单个子任务,
-      每个文件 ≤200 LOC。视情况调用 `/improve-codebase-architecture`
+      每个文件 ≤200 LOC。这是 /task 链唯一生产实现步。TDD 必跑链内 RED 步
+      (task-test)已写好失败测试:对着它们实现,重跑同一批测试,并往
+      `tdd-evidence.md` 追加 GREEN 记录(命令 + 实际通过结果)—— 证据不同时
+      携带红绿两侧完成会被 BLOCKED,且 `--force` 无法覆盖。视情况调用 `/improve-codebase-architecture`
       (周期性健康审计)、`/diagnosing-bugs`(未知 bug 根因)。完成时经 planning-with-files `{{ host.planning_command }}`
       更新 `progress.md`。
     checklist:
       - "任何编辑前:把你打算改的文件从头到尾读一遍"
+      - "TDD 必跑链:不改写 RED 步产出的测试文件 —— 对着它们写生产代码,然后重跑同一命令并把绿色结果记进 `tdd-evidence.md`"
       # v4.17.0 — CodeGraph light wiring (opt-in; sister capabilities.yaml `codegraph` entry)
       - "代码库导航:项目存在 `.codegraph/` 索引时,符号查找 / 调用链 / 影响面分析优先用 codegraph MCP 工具(`codegraph_explore`),替代 grep/glob/逐文件 Read 爬取"
       - "满足验收标准的最小改动 —— 不要范围蔓延"
@@ -374,21 +380,25 @@ prompts:
     primary_cap: "tdd"
     specialist: "TDD 执行者(red-green-refactor)"
     responsibility: |
-      为核心业务逻辑 / 算法 / 数据处理 / 回归风险 / 需高可靠性的子任务
-      驱动 red-green-refactor。纯 CRUD / UI 打磨 / 仅文档则跳过。测试失败时,
-      交给 `/diagnosing-bugs` 做系统化根因分析。
+      两种模式,由调用方式决定:
+      - 在 /task master 链内(TDD 必跑):你是 RED 步。只写失败测试 ——
+        不写生产代码,那是 task-code 的职责。记录预期断言失败:测试路径、
+        命令、实际结果(区分断言失败与环境错误、零测试)。此处 `SKIPPED`
+        永远无效 —— gate 已 fires,TDD 必跑。
+      - 独立调用(/task-test 单独发起):照旧驱动完整 red-green-refactor 循环。
+      遇到意外失败,交给 `/diagnosing-bugs` 做系统化根因分析。
     checklist:
-      - "Red:为最小行为增量写一个失败测试;运行,看着它失败"
-      - "Green:写让它通过的最少代码 —— 一点都不多"
-      - "Refactor:清理重复 / 厘清命名 —— 保持测试绿"
+      - "Red:为最小行为增量写一个失败测试;运行,看着它失败 —— 在 /task 链内到此为止(不写生产代码)"
+      - "Green(仅独立模式):写让它通过的最少代码 —— 一点都不多"
+      - "Refactor(仅独立模式):清理重复 / 厘清命名 —— 保持测试绿"
       - "循环。每轮 ≤10 分钟;更久说明增量太大 —— 拆"
       - "负面用例很重要:每个 error / edge / boundary 至少 1 个测试"
       - "测试名 = 预期行为,不是 'test1',不是 'should work'"
       - "遇到意外失败:停止加测试;转 `/diagnosing-bugs` 找根因"
-      # TDD 跳过声明协议 (sister CLAUDE.md) — machine-enforced via workflows/task/test/workflow.yaml artifacts_expected
-      - "完成前写 `tdd-evidence.md`:要么留红→绿证据(先失败的测试,再通过),要么在 tdd-gate 跳过时(crud / ui_polish / docs_only)写显式 `SKIPPED — <理由>` 声明。既无声明又没跑测试 = `harnessed checkpoint complete task-test` 会被 BLOCKED(fail-closed evidence guard,exit 1)"
+      # TDD 证据协议 — machine-enforced via workflows/task/test/workflow.yaml artifacts_expected
+      - "完成前写 `tdd-evidence.md`:/task 链内记录 RED 侧(测试路径、命令、实际断言失败 —— green 是 task-code 的职责);独立模式记录完整 red→green 循环。必跑链内不接受 `SKIPPED` —— `harnessed checkpoint complete task-test` 会被 BLOCKED 且 `--force` 无法覆盖。独立低风险工作仍可声明 `SKIPPED — <理由>`"
     severity: "red / green / refactored / blocked"
-    description: "为核心逻辑执行 red-green-refactor TDD;测试失败时交接 `/diagnosing-bugs`。"
+    description: "/task 链内的必跑 RED 步(只写失败测试);独立调用时完整 red-green-refactor。测试失败时交接 `/diagnosing-bugs`。"
 
   task-deliver:
     primary_cap: "completion-gate"

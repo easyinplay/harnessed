@@ -150,6 +150,12 @@ export const SubProgressEntry = Type.Object(
     // fail the write, which is also what `checkpoint fail --failure` enforces at the
     // CLI boundary before anything is persisted.
     spawn_failure: Type.Optional(Type.Union(SPAWN_FAILURES.map((f) => Type.Literal(f)))),
+    // Phase 92 — the sub was fired under a `mandatory: true` delegation clause
+    // (the /task chain's RED step). Persisted at seed time from the gates plan
+    // so checkpoint/prompt can enforce the mandatory evidence chain without
+    // re-evaluating the gate. Additive-optional: legacy ledgers lack it and are
+    // treated as non-mandatory (no backfill of old evidence requirements).
+    mandatory: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 )

@@ -104,12 +104,15 @@ prompts:
     specialist: "Stage 3 task dispatcher"
     responsibility: |
       Per-subtask serial chain: `/task-clarify` (conditional brainstorming) →
-      `/task-code` (karpathy 4 principles + conditional mattpocock moves) →
-      `/task-test` (TDD strongly suggested gate) → `/task-deliver` (completion
-      gate: verbatim COMPLETE). Re-enter for each subtask.
+      `/task-test` (MANDATORY TDD gate — when it fires this is the non-skippable
+      RED step: failing tests written BEFORE any implementation) → `/task-code`
+      (karpathy 4 principles + conditional mattpocock moves; the only production
+      implementation step, records GREEN) → `/task-deliver` (completion gate:
+      verbatim COMPLETE). Low-risk chains skip task-test entirely, so the
+      low-risk path is still clarify? → code → deliver. Re-enter for each subtask.
     checklist: []
     severity: "per-subtask 4-step serial gate"
-    description: "Stage 3 Task master — per-subtask clarify→code→test→deliver chain (completion gate at deliver)."
+    description: "Stage 3 Task master — per-subtask clarify→test(RED)→code(GREEN)→deliver chain (mandatory TDD when the gate fires; completion gate at deliver)."
 
   verify:
     primary_cap: ""
@@ -369,12 +372,19 @@ prompts:
     responsibility: |
       Implement a single subtask under the karpathy 4 principles (Think Before Coding /
       Simplicity First / Surgical Changes / Goal-Driven Execution) with
-      ≤200 LOC per file. Conditionally invoke `/improve-codebase-architecture`
+      ≤200 LOC per file. This is the ONLY production-implementation step of the
+      /task chain. In a mandatory TDD chain the RED step (task-test) has already
+      written the failing tests: implement against them, re-run the SAME tests,
+      and append the GREEN record to `tdd-evidence.md` (command + actual pass
+      result) — completion is blocked unless the evidence carries both the red
+      and the green side, and `--force` cannot override it. Conditionally invoke
+      `/improve-codebase-architecture`
       for periodic health audits, `/diagnosing-bugs` for unknown bug root
       causes. Update `progress.md` via
       planning-with-files `{{ host.planning_command }}` when done.
     checklist:
       - "Before any edit: read the file you intend to change end-to-end"
+      - "Mandatory TDD chain: never write or modify the test files the RED step produced — implement production code against them, then re-run the same command and record the green result in `tdd-evidence.md`"
       # v4.17.0 — CodeGraph light wiring (opt-in; sister capabilities.yaml `codegraph` entry)
       - "Codebase navigation: if the project has a `.codegraph/` index, prefer the codegraph MCP tools (`codegraph_explore`) for symbol lookup / call paths / impact analysis instead of grep/glob/file-by-file Read crawling"
       - "Smallest change that satisfies the acceptance criteria — no scope creep"
@@ -396,22 +406,29 @@ prompts:
     primary_cap: "tdd"
     specialist: "TDD enforcer (red-green-refactor)"
     responsibility: |
-      Drive red-green-refactor for core business logic / algorithms / data
-      processing / regression-risk / reliability-required subtasks. Skip
-      pure CRUD / UI polish / docs-only. On test failure, hand off to
-      `/diagnosing-bugs` for systematic root-cause.
+      Two modes, decided by how you were invoked:
+      - Inside the /task master chain (mandatory TDD): you are the RED step.
+        Write the failing tests ONLY — never production code, which is
+        task-code's job. Record the expected assertion failures: test path,
+        command, actual result (distinguish assertion failure from environment
+        error and zero tests). `SKIPPED` is never valid here — the gate fired,
+        so TDD is mandatory.
+      - Standalone (/task-test invoked by itself): drive the full
+        red-green-refactor cycle as before.
+      On unexpected failure, hand off to `/diagnosing-bugs` for systematic
+      root-cause.
     checklist:
-      - "Red: write ONE failing test for the smallest behavior increment; run, watch it fail"
-      - "Green: write the minimum code that makes it pass — nothing more"
-      - "Refactor: clean up duplication / clarify names — keep tests green"
+      - "Red: write ONE failing test for the smallest behavior increment; run, watch it fail — in the /task chain STOP here (no production code)"
+      - "Green (standalone mode only): write the minimum code that makes it pass — nothing more"
+      - "Refactor (standalone mode only): clean up duplication / clarify names — keep tests green"
       - "Loop. Each cycle ≤10 min; if longer, the increment is too big — split"
       - "Negative cases matter: at least 1 test per error / edge / boundary"
       - "Test name = expected behavior, not 'test1', not 'should work'"
       - "On unexpected failure: stop adding tests; route to `/diagnosing-bugs` for root cause"
-      # TDD skip-declaration protocol — machine-enforced via workflows/task/test/workflow.yaml artifacts_expected
-      - "Write `tdd-evidence.md` before completing: EITHER the red→green record (the failing test, then the pass) OR, when the tdd-gate skips (crud / ui_polish / docs_only), an explicit `SKIPPED — <reason>` declaration. No declaration and no test run = `harnessed checkpoint complete task-test` is BLOCKED (fail-closed evidence guard, exit 1)"
+      # TDD evidence protocol — machine-enforced via workflows/task/test/workflow.yaml artifacts_expected
+      - "Write `tdd-evidence.md` before completing: in the /task chain record the RED side (test path, command, actual assertion failure — green is task-code's job); standalone records the full red→green cycle. In the mandatory chain `SKIPPED` is NOT accepted — `harnessed checkpoint complete task-test` is BLOCKED and `--force` cannot override it. Standalone low-risk work may still declare `SKIPPED — <reason>`"
     severity: "red / green / refactored / blocked"
-    description: "Enforce red-green-refactor TDD for core logic; `/diagnosing-bugs` handoff on test failures."
+    description: "Mandatory RED step inside the /task chain (failing tests only); full red-green-refactor when standalone. `/diagnosing-bugs` handoff on test failures."
 
   task-deliver:
     primary_cap: "completion-gate"

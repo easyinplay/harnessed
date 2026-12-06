@@ -20,13 +20,25 @@ per subtask (bundled Execute-stage cadence + karpathy 心法 always-on):
 | order | sub | gate ref | mode | when fires |
 | ----- | --- | -------- | ---- | ---------- |
 | 1 | `clarify` | `judgments.subtask-gate.brainstorming.fires` | serial | approaches ≥ 2 / core_algorithm / has_api_contract / error_cost=high |
-| 2 | `code` | (unconditional — karpathy 心法 always-on + mattpocock conditional route) | serial | always |
-| 3 | `test` | `judgments.tdd-gate.tdd-strongly-suggested.fires` | serial | 核心业务 / 算法 / 数据处理 / 回归 risk / reliability (6 fires_when OR-chain) |
+| 2 | `test` | `judgments.tdd-gate.tdd-strongly-suggested.fires` + `mandatory: true` | serial | 核心业务 / 算法 / 数据处理 / 回归 risk / reliability / core_logic / algorithm 类型 — fires 即必跑 (the RED step) |
+| 3 | `code` | (unconditional — karpathy 心法 always-on + mattpocock conditional route; the only production implementation step, records GREEN) | serial | always |
 | 4 | `deliver` | (unconditional — completion gate COMPLETE wrapper) | serial | always |
 
 Engine runtime spawns 4 sub-workflow phases sequentially via `runMasterOrchestrator`
-per T3.5.W0.1 — clarify → code → test → deliver。K9 invariant enforced: every serial
+per T3.5.W0.1 — clarify → test → code → deliver。K9 invariant enforced: every serial
 mode delegate carries explicit `order`。Each subtask 入口走一次此 master orchestrator。
+
+**Phase 92 — mandatory TDD / RED-first.** When the tdd-gate fires, `test` is the
+non-skippable RED step: it writes failing tests ONLY (production code is `code`'s
+job), runs BEFORE `code`, and cannot be removed via `--skip-sub` (the skip is refused).
+A type label never vetoes a mandatory signal — high-risk CRUD still runs TDD; low-risk
+crud / ui_polish / docs_only with NO mandatory signal skip `test` entirely, so the
+low-risk chain is still clarify? → code → deliver. `harnessed prompt task-code` REFUSES
+to emit the implementation prompt until the RED step is accepted (done + verified +
+complete + attempt-bound); `harnessed checkpoint complete task-test` blocks unless the
+strict RED evidence is in place (`SKIPPED` never counts, `--force` cannot override);
+`harnessed checkpoint complete task-code` blocks unless the SAME `tdd-evidence.md`
+carries the green side on top of the red.
 
 ## completion gate orthogonal wrapper (D-10)
 
@@ -83,7 +95,7 @@ Do NOT pipe to `harnessed run task` — that is the CI/headless path ({{ host.ha
         - if it blocks, run `harnessed checkpoint fail <sub> --failing-tests <n>` to record the attempt; it prints BUDGET-EXHAUSTED / NO-PROGRESS / BREAK-LOOP when a stop condition is reached.
         - respawn ONLY while none of those three has fired. Any one of them means stop: re-scope the subtask, fix the blocker, or escalate to the user. Never respawn past a stop directive.
      c. If the sub’s output contains `STATUS: NEEDS_CLARIFICATION` + questions (read it from `result_file` — the chat message may never arrive): STOP, relay them verbatim via {{ host.ask_user }}, append the answers to the spec, then re-spawn the same sub.
-     d. When `result_file` carries the completion marker: Bash `harnessed checkpoint complete <sub> --result-file <result_file> --wait 60 --summary "<one-line>"`. The evidence guard runs here (fail-CLOSED) and blocks unless every declared `artifacts_expected` file exists, the TDD boundary passes (non-empty evidence / both the red and green sides present / the test file was not deleted), and the result file carries a verbatim `<promise>COMPLETE</promise>` (or a structured COMPLETE status). `--wait 60` bounds ONE call to 60 seconds — run the SAME command again when the sub needs longer, never an unbounded wait. `--result <text>` is the inline variant; `--result-file` wins and is quoting-safe on Windows. A `result-wait-timeout` exit means the sub has not signalled YET — repeat the same command; on any other non-zero exit the sub is NOT done — re-spawn to close the gap, or pass `--force` only to deliberately override (records `evidence_status=overridden`, an audited override rather than a silent pass).
+     d. When `result_file` carries the completion marker: Bash `harnessed checkpoint complete <sub> --result-file <result_file> --wait 60 --summary "<one-line>"`. The evidence guard runs here (fail-CLOSED) and blocks unless every declared `artifacts_expected` file exists, the TDD boundary passes (non-empty evidence / the required red resp. red+green sides present / the test file was not deleted), and the result file carries a verbatim `<promise>COMPLETE</promise>` (or a structured COMPLETE status). In a mandatory TDD chain the RED/GREEN evidence requirements are hard gates that `--force` CANNOT override. `--wait 60` bounds ONE call to 60 seconds — run the SAME command again when the sub needs longer, never an unbounded wait. `--result <text>` is the inline variant; `--result-file` wins and is quoting-safe on Windows. A `result-wait-timeout` exit means the sub has not signalled YET — repeat the same command; on any other non-zero exit the sub is NOT done — re-spawn to close the gap, or pass `--force` only to deliberately override non-mandatory guards (records `evidence_status=overridden`, an audited override rather than a silent pass — and it never counts as mandatory TDD evidence).
      e. If the complete gate blocked: Bash `harnessed checkpoint fail <sub> --failing-tests <n>` to record the attempt (omit the flag when the sub has no tests — the evidence-artifact digest is the fallback progress metric). It prints `BUDGET-EXHAUSTED` (attempts spent vs `workflows/defaults.yaml ralph_max_iterations`), `NO-PROGRESS` (no improvement for N consecutive attempts) or `BREAK-LOOP` (this sub failed >= the threshold) once a stop condition is reached. Respawn ONLY while none of those three has fired; any one of them means STOP — re-scope, fix the blocker, or escalate to the user, and report it.
 6. After all fired subs are `done` (or recorded `failed`), Bash `harnessed status --recover` to confirm the ledger and report a per-sub fired/skipped/done/failed summary to the user.
 

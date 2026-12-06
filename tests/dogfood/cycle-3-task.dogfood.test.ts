@@ -42,8 +42,18 @@ describe('Cycle 3 — /task master orchestrator dogfood', () => {
       expect(d.order).toBeDefined()
     }
     const ordered = [...dels].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-    expect(ordered.map((d) => d.sub)).toEqual(['clarify', 'code', 'test', 'deliver'])
+    // Phase 92 — RED before implementation: the mandatory test sub is the RED
+    // step and runs BEFORE task-code; low-risk chains skip it entirely, so the
+    // code → deliver path is unchanged when no mandatory signal is present.
+    expect(ordered.map((d) => d.sub)).toEqual(['clarify', 'test', 'code', 'deliver'])
     expect(ordered.map((d) => d.order)).toEqual([1, 2, 3, 4])
+  })
+
+  it('F2b: the test delegate is declared mandatory (non-skippable when its gate fires)', () => {
+    const raw = readFileSync(TASK_YAML, 'utf8')
+    const m = parseYaml(raw) as WorkflowSchemaV3T
+    const test = (m.delegates_to ?? []).find((d) => d.sub === 'test')
+    expect((test as { mandatory?: boolean } | undefined)?.mandatory).toBe(true)
   })
 
   it('F3: clarify gate=subtask-gate.brainstorming + test gate=tdd-gate + code/deliver NO gate', () => {
@@ -83,9 +93,9 @@ describe('Cycle 3 — /task master orchestrator dogfood', () => {
       order.push(sub)
     }
     const r = await runMasterOrchestrator('task', ctx, PACKAGE_ROOT, trackingSpawn)
-    expect(r.fired).toEqual(['clarify', 'code', 'test', 'deliver'])
+    expect(r.fired).toEqual(['clarify', 'test', 'code', 'deliver'])
     expect(r.skipped).toEqual([])
-    expect(order).toEqual(['clarify', 'code', 'test', 'deliver'])
+    expect(order).toEqual(['clarify', 'test', 'code', 'deliver'])
   })
 
   it('F5: CRUD low-stakes ctx → fired=[code, deliver] + clarify+test skipped', async () => {
@@ -137,7 +147,7 @@ describe('Cycle 3 — /task master orchestrator dogfood', () => {
     await runMasterOrchestrator('task', ctx, PACKAGE_ROOT, sequentialSpawn)
     const findEnd = (sub: string) => events.find((e) => e.phase === 'end' && e.sub === sub)
     const findStart = (sub: string) => events.find((e) => e.phase === 'start' && e.sub === sub)
-    const seq = ['clarify', 'code', 'test', 'deliver']
+    const seq = ['clarify', 'test', 'code', 'deliver']
     for (let i = 0; i < seq.length - 1; i++) {
       const cur = seq[i]
       const nxt = seq[i + 1]
@@ -181,8 +191,8 @@ describe('Cycle 3 — /task master orchestrator dogfood', () => {
     expect(joined).toMatch(/\[task master\] Evaluating 4 sub-workflow gates/)
     expect(joined).toMatch(/Firing 4 sub in serial/)
     expect(joined).toMatch(/→ clarify \(serial order=1\)/)
-    expect(joined).toMatch(/→ code \(serial order=2\)/)
-    expect(joined).toMatch(/→ test \(serial order=3\)/)
+    expect(joined).toMatch(/→ test \(serial order=2\)/)
+    expect(joined).toMatch(/→ code \(serial order=3\)/)
     expect(joined).toMatch(/→ deliver \(serial order=4\)/)
     expect(joined).toMatch(/\[task master\] Complete: 4 fired, 0 skipped/)
   })
@@ -219,7 +229,7 @@ describe('Cycle 3 — /task master orchestrator dogfood', () => {
     }
     const noopSpawn = async () => undefined
     const r = await runMasterOrchestrator('task', ctx, PACKAGE_ROOT, noopSpawn)
-    expect(r.fired).toEqual(['code', 'test', 'deliver'])
+    expect(r.fired).toEqual(['test', 'code', 'deliver'])
     expect(r.skipped).toEqual(['clarify'])
   })
 

@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { Value } from '@sinclair/typebox/value'
 import { parse as parseYaml } from 'yaml'
+import type { EvidenceRefType } from '../checkpoint/schema/currentWorkflow.v1.js'
 import { PARALLEL_MID_ANCHOR } from '../checkpoint/subAnchor.js'
 import { isStaticGateConfigError } from './exprBuilder.js'
 import { resolveJudgmentGate } from './judgmentResolver.js'
@@ -63,7 +64,15 @@ export type SpawnDriver = (
   subName: string,
   context: Record<string, unknown>,
   packageRoot: string,
+  taskTdd?: TaskTddRun,
 ) => Promise<void>
+
+/** Owned by one /task invocation; never populated from gate context or worker output. */
+export interface TaskTddRun {
+  gate?: string
+  red?: EvidenceRefType
+  green?: EvidenceRefType
+}
 
 import {
   defaultPauseFn,
@@ -134,6 +143,38 @@ export async function runMasterOrchestrator(
     const skipHit = matchSkipSub(skipSubs, clause.sub, masterName)
     if (skipHit !== null) {
       matchedSkips.add(skipHit)
+      // Phase 92 — same mandatory-skip refusal as `harnessed gates` (the two
+      // engines must not disagree, sister skip-gate-path-parity). The gate is
+      // evaluated even though a skip was requested: the refusal only applies
+      // when the sub would actually fire.
+      if (clause.mandatory === true) {
+        let wouldFire = true
+        if (clause.gate) {
+          try {
+            wouldFire = await resolveJudgmentGate(clause.gate, context, packageRoot)
+            if (wouldFire) {
+              const veto = await resolveSkipVeto(clause.skip_gate, context, packageRoot)
+              if (veto) wouldFire = false
+            }
+          } catch (e) {
+            if (masterName === 'task' && clause.sub === 'test') {
+              throw new Error('mandatory TDD gate evaluation failed', { cause: e })
+            }
+            // Mirror the main loop exactly: static config error → fail-closed
+            // (nothing to protect); operational fault → ADR 0029 fail-soft
+            // (sub fires → refusal holds).
+            wouldFire = !isStaticGateConfigError(e)
+          }
+        }
+        if (wouldFire) {
+          console.warn(
+            `⚠️ skip_subs '${skipHit}' REFUSED for mandatory sub ${clause.sub} — a fired mandatory sub ` +
+              'cannot be skipped or done interactively (the evidence chain requires attempt-bound artifacts). Firing it.',
+          )
+          gateEvalled.push({ clause, passes: true })
+          continue
+        }
+      }
       gateEvalled.push({
         clause,
         passes: false,
@@ -160,6 +201,9 @@ export async function runMasterOrchestrator(
       const veto = await resolveSkipVeto(clause.skip_gate, context, packageRoot)
       gateEvalled.push(veto ? { clause, passes: false, reason: veto } : { clause, passes: true })
     } catch (e) {
+      if (masterName === 'task' && clause.sub === 'test' && clause.mandatory === true) {
+        throw new Error('mandatory TDD gate evaluation failed', { cause: e })
+      }
       if (isStaticGateConfigError(e)) {
         // 4.23.2 (issue #5 defect 1) — static gate-config drift (missing variable, `in`
         // against a missing/null member, or an unparseable expression) is a config bug
@@ -206,6 +250,19 @@ export async function runMasterOrchestrator(
   // Transparency block + Phase 2 split + Phase 2.5 arbitrate (helpers split per karpathy ≤200L)
   emitGateTransparency(masterName, master.delegates_to.length, gateEvalled)
   const firedClauses = gateEvalled.filter((g) => g.passes).map((g) => g.clause)
+  const mandatoryTest = firedClauses.find(
+    (c) => masterName === 'task' && c.sub === 'test' && c.mandatory === true,
+  )
+  const taskTdd: TaskTddRun | undefined = mandatoryTest ? { gate: mandatoryTest.gate } : undefined
+  if (taskTdd && ['code', 'deliver'].some((sub) => !firedClauses.some((c) => c.sub === sub))) {
+    throw new Error(
+      'mandatory TDD chain requires both task-code and task-deliver; neither may be skipped',
+    )
+  }
+  const spawnSub = (sub: string) =>
+    taskTdd
+      ? spawnDriver(masterName, sub, context, packageRoot, taskTdd)
+      : spawnDriver(masterName, sub, context, packageRoot)
   const serialLeading = firedClauses
     .filter((c) => c.mode === 'serial' && (c.order ?? 0) < PARALLEL_MID_ANCHOR)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
@@ -230,14 +287,14 @@ export async function runMasterOrchestrator(
     : undefined
   for (const clause of serialLeading) {
     console.log(`  → ${clause.sub} (serial order=${clause.order ?? 0})`)
-    await spawnDriver(masterName, clause.sub, context, packageRoot)
+    await spawnSub(clause.sub)
     fired.push(clause.sub)
     if (pauseHook) await pauseHook(clause.sub)
   }
   const parallelResults = await Promise.allSettled(
     parallelClauses.map(async (clause) => {
       console.log(`  → ${clause.sub} (parallel)`)
-      await spawnDriver(masterName, clause.sub, context, packageRoot)
+      await spawnSub(clause.sub)
       return clause.sub
     }),
   )
@@ -272,7 +329,7 @@ export async function runMasterOrchestrator(
   }
   for (const clause of serialTrailing) {
     console.log(`  → ${clause.sub} (serial order=${clause.order ?? 0})`)
-    await spawnDriver(masterName, clause.sub, context, packageRoot)
+    await spawnSub(clause.sub)
     fired.push(clause.sub)
     if (pauseHook) await pauseHook(clause.sub)
   }

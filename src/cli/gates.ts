@@ -60,6 +60,9 @@ interface DelegationClause {
   skip_gate?: string
   mode?: string
   order?: number
+  /** Phase 92 — when true and the clause fires, the sub is mandatory: skip_subs
+   *  cannot remove it and the fire entry carries the marker into the ledger. */
+  mandatory?: boolean
 }
 
 interface FireEntry {
@@ -71,6 +74,9 @@ interface FireEntry {
   // The CC main session must RECURSE (harnessed gates <sub>) instead of prompt+spawn,
   // since `harnessed prompt <master>` returns a dispatcher prompt, not leaf work.
   is_master?: boolean
+  /** Phase 92 — fired under a mandatory delegation clause; `checkpoint start
+   *  --plan` persists this onto the ledger entry (seedLedger). */
+  mandatory?: boolean
 }
 
 interface SkipEntry {
@@ -233,6 +239,44 @@ export async function runGatesPlan(
     const skipHit = matchSkipSub(skipSubs, clause.sub, master)
     if (skipHit !== null) {
       matchedSkips.add(skipHit)
+      // Phase 92 — a mandatory clause cannot be removed by skip_subs when it
+      // would fire. Unlike the legacy branch below, the gate IS evaluated here:
+      // the refusal depends on whether the sub would actually fire (a mandatory
+      // sub whose gate is false needs no protection — it is skipped anyway).
+      // Interactive completion of a mandatory sub is not honourable evidence:
+      // the chain requires attempt-bound RED/GREEN artifacts, so the skip is
+      // refused loudly and the sub fires.
+      if (clause.mandatory === true) {
+        let wouldFire = true
+        if (clause.gate) {
+          try {
+            wouldFire = await resolveJudgmentGate(clause.gate, ctx, packageRoot)
+            if (wouldFire) {
+              const veto = await resolveSkipVeto(clause.skip_gate, ctx, packageRoot)
+              if (veto) wouldFire = false
+            }
+          } catch (e) {
+            if (master === 'task' && clause.sub === 'test') {
+              deps.error(`mandatory TDD gate evaluation failed: ${(e as Error).message}`)
+              deps.exit(1)
+              return
+            }
+            // Mirror the main loop exactly: a static config error is fail-closed
+            // (the sub would NOT fire, so there is nothing mandatory to protect),
+            // while an operational fault is ADR 0029 fail-soft (sub fires → the
+            // refusal holds).
+            wouldFire = !isStaticGateConfigError(e)
+          }
+        }
+        if (wouldFire) {
+          deps.warn(
+            `⚠️ skip_subs '${skipHit}' REFUSED for mandatory sub ${clause.sub} — a fired mandatory sub ` +
+              'cannot be skipped or done interactively (the evidence chain requires attempt-bound artifacts). Firing it.',
+          )
+          fire.push(fireEntry(clause, master))
+          continue
+        }
+      }
       skip.push({
         sub: clause.sub,
         reason: 'skipped via skip_subs (done interactively in main session)',
@@ -257,6 +301,11 @@ export async function runGatesPlan(
       if (veto) skip.push({ sub: clause.sub, reason: veto })
       else fire.push(fireEntry(clause, master))
     } catch (e) {
+      if (master === 'task' && clause.sub === 'test' && clause.mandatory === true) {
+        deps.error(`mandatory TDD gate evaluation failed: ${(e as Error).message}`)
+        deps.exit(1)
+        return
+      }
       if (isStaticGateConfigError(e)) {
         // 4.23.2 (issue #5 defect 1) — static gate-config drift (missing variable, `in`
         // against a missing/null member, or an unparseable expression) is a config
@@ -283,6 +332,17 @@ export async function runGatesPlan(
         fire.push(fireEntry(clause, master))
       }
     }
+  }
+  if (
+    master === 'task' &&
+    fire.some((f) => f.sub === 'task-test' && f.mandatory === true) &&
+    ['task-code', 'task-deliver'].some((sub) => !fire.some((f) => f.sub === sub))
+  ) {
+    deps.error(
+      'mandatory TDD chain requires both task-code and task-deliver; neither may be skipped',
+    )
+    deps.exit(1)
+    return
   }
   // Surface requested skip names that matched no clause (was a silent no-op).
   warnUnmatchedSkips(
@@ -417,5 +477,8 @@ function fireEntry(clause: DelegationClause, master: string): FireEntry {
   if (clause.mode !== undefined) entry.mode = clause.mode
   if (clause.gate !== undefined) entry.gate = clause.gate
   if (isMaster) entry.is_master = true
+  // Phase 92 — propagate the mandatory marker so `checkpoint start --plan` can
+  // persist the decision on the ledger entry.
+  if (clause.mandatory === true) entry.mandatory = true
   return entry
 }

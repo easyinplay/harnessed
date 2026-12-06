@@ -1,7 +1,7 @@
 ---
 name: task-test
 description: |
-  用 red-green-refactor 循环为子任务写并跑测试，测试挂了走排障流程。代码写完、交付之前跑它。
+  用 red-green-refactor 循环为子任务写并跑测试，测试挂了走排障流程。/task 链内它是排在编码之前的必跑 RED 步（只写失败测试）；独立调用时跑完整循环。
 trigger_phrases:
   - "test this subtask"
   - "task-test workflow"
@@ -26,18 +26,25 @@ schema（Phase v3.0-3.4 W0 T3.4.W0.8 — D-09 L0 Discipline Substrate + D-04 关
 每阶段配置从 `workflows/task/test/workflow.yaml` 加载；engine.runRouting
 通过 `@anthropic-ai/claude-agent-sdk` 0.3.142+ 将每个阶段作为 subagent 启动。
 
-## TDD 关卡（D-04 + judgments/tdd-gate.yaml 6 fires_when + 3 skips_when）
+## TDD 关卡（D-04 + judgments/tdd-gate.yaml fires_when OR-chain — Phase 92 必跑）
 
-关卡 `judgments.tdd-gate.tdd-strongly-suggested.fires` 机器化 CLAUDE.md
-「Execute 阶段」TDD 强烈建议开启节的 6 项 OR-chain：
+关卡 `judgments.tdd-gate.tdd-strongly-suggested.fires` 机器化 TDD 必跑判据 OR-chain：
 - `subtask.is_core_business_logic == true`
 - `subtask.is_algorithm == true`
 - `subtask.is_data_processing == true`
 - `subtask.regression_risk == 'high'`
 - `subtask.reliability_required == true`
+- `subtask.type in ['core_logic', 'algorithm']`
 
-跳过条件（per tdd-gate.yaml skips_when）：
-- `subtask.type in ['crud', 'ui_polish', 'docs_only']`
+Phase 92 — fires 即必跑（MANDATORY）：type 标签不再能否决任何东西（旧的
+`skips_when: type in [crud, ui_polish, docs_only]` 已移除 —— 高风险 CRUD 照样跑 TDD）。
+低风险 crud / ui_polish / docs_only 以诚实的方式保持豁免：没有任何必跑信号时上面这条
+chain 本身就是 false，关卡不触发。
+
+**两种模式。** 在 /task master 链内，本 sub 是 RED 步，排在 task-code 之前：只写失败
+测试 —— 生产代码是 task-code 的职责。独立调用（`/task-test` 单独发起）保持完整
+red-green-refactor 循环。必跑链内 `SKIPPED` 永不作数，`--force` 无法覆盖拦阻；绿色记录
+由 task-code 在同一个 `tdd-evidence.md` 上追加（两侧齐全，文件相对红色验收时已变化）。
 
 关卡 4 级引用由 `judgmentResolver`（T2.3.W0.4 SHIPPED）在 expr-eval 求值**前**预解析——
 运行时引擎在关卡未触发时跳过该阶段。
@@ -100,7 +107,7 @@ freestyle 会旁路引擎(无 ledger、无 evidence guard)。harnessed 给你 sp
    - 若被拦下,跑 `harnessed checkpoint fail task-test --failing-tests <n>` 记录本次尝试;命中停机条件时它会打印 BUDGET-EXHAUSTED / NO-PROGRESS / BREAK-LOOP。
    - **仅当**这三者都未触发时才允许重 spawn。任一触发即停:重新收敛子任务范围、修掉阻塞点,或上报用户。绝不越过停机指令继续重 spawn。
 3. 若 sub 的输出含 `STATUS: NEEDS_CLARIFICATION` + 问题列表(从 `result_file` 读 —— 聊天消息可能永不到达):STOP,用 {{ host.ask_user }} 原样转达,把答案 append 进 spec,再重 spawn。
-4. 当 `result_file` 携带完成标记时:Bash `harnessed checkpoint complete task-test --result-file <result_file> --wait 60 --summary "<one-line>"`。fail-CLOSED —— 除非声明的 `artifacts_expected` 文件全部存在、TDD boundary 通过(证据非空 / 红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 `<promise>COMPLETE</promise>`(或结构化 COMPLETE 状态),否则拦下。`--wait 60` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。`--result <text>` 是内联变体;`--result-file` 优先且在 Windows 上引号安全。`result-wait-timeout` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;`--force` 记录可审计的覆盖(`evidence_status=overridden`),不是静默放行。
+4. 当 `result_file` 携带完成标记时:Bash `harnessed checkpoint complete task-test --result-file <result_file> --wait 60 --summary "<one-line>"`。fail-CLOSED —— 除非声明的 `artifacts_expected` 文件全部存在、TDD boundary 通过(证据非空 / 所需的红色侧或红绿两侧齐全 / 测试文件未被删除)、且结果文件含逐字 `<promise>COMPLETE</promise>`(或结构化 COMPLETE 状态),否则拦下。必跑链内适用严格 RED 契约:`SKIPPED` 永不作数、其他 phase 的同名陈旧文件永不作数、`--force` **不能**覆盖拦阻。`--wait 60` 只约束**单次**调用为 60 秒 —— sub 需要更久就重复**同一条**命令,绝不无限等待。`--result <text>` 是内联变体;`--result-file` 优先且在 Windows 上引号安全。`result-wait-timeout` 退出码表示 sub 尚未发出完成信号 —— 重复同一条命令;必跑链之外 `--force` 记录可审计的覆盖(`evidence_status=overridden`),不是静默放行 —— 且下游永不拿它当必跑证据。
 5. 若 complete 闸门拦下:Bash `harnessed checkpoint fail task-test --failing-tests <n>` 记录本次尝试。命中停机条件时会打印 `BUDGET-EXHAUSTED` / `NO-PROGRESS` / `BREAK-LOOP`。**仅当**三者都未触发时才允许重 spawn;任一触发即 STOP —— 重新收敛子任务范围、修掉阻塞点,或上报用户。
 
 <!-- harnessed-generated:v4.13.1 -->

@@ -2,15 +2,15 @@
 // (P0b 上半 CLI integration).
 //
 // Loads workflows/judgments/user-overrides.yaml (sister Wave 1 schema) and
-// extracts matched trigger gate refs from user task description via
-// case-insensitive substring match. Consumed by src/cli/run.ts:
+// extracts matched trigger gate refs from the user task description.
+// Consumed by src/cli/run.ts:
 //   const overrides = await loadUserOverrides(packageRoot)
 //   const matched = extractMatchedTriggers(task, overrides)
 //   if (matched.length > 0) gateContext.user_overrides = matched
 //
-// Match algorithm: for each override entry, if ANY keyword is a substring
-// (case-insensitive) of userText → include ALL of entry.triggers[] in result.
-// Multiple entries can match the same userText → triggers union deduped.
+// Strategic commands require a direct request; other overrides retain their
+// case-insensitive substring match. Matching entries contribute a deduped
+// union of their trigger refs.
 //
 // Fail-soft per ADR 0029: missing yaml / parse error / schema invalid → empty
 // array (extract returns []). CLI emits no stderr — silent no-op preserves
@@ -55,22 +55,57 @@ export async function loadUserOverrides(packageRoot: string): Promise<UserOverri
   }))
 }
 
-/** Case-insensitive substring match — for each override entry, if ANY keyword
- *  is a substring of userText (after lowercasing both sides) → include ALL of
- *  entry.triggers[]. Result is deduped union of all matched triggers.
- *
- *  Empty userText → empty result (no-op, preserves existing behavior).
- *  Empty overrides → empty result. */
+const STRATEGIC_OVERRIDE_IDS = new Set(['strategic-office-hours', 'strategic-plan-ceo-review'])
+const REQUEST_VERB =
+  /^(?:(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:first\s+)?(?:run|invoke|use|call)\s+|请?\s*先?\s*(?:运行|调用|执行|跑)\s*)/u
+const COMMAND_TARGET = /^`?\/?([a-z][a-z0-9-]*)`?(?=$|[\s,，、]|和|及|然后|再)/u
+const NEXT_TARGET = /^\s*[,，]?\s*(?:and\s+(?:then\s+)?|then\s+|以及|和|及|、|然后|再)\s*/u
+
+/** Recognize a direct slash invocation or an imperative at the start of a
+ *  sentence, plus command targets joined to that request. Do not search prose
+ *  for command names (links, examples, or references are not consent). */
+function requestedStrategyCommands(text: string): Set<string> {
+  const commands = new Set<string>()
+  const prose = text.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\r\n]*/gm, '')
+  for (const sentence of prose.split(/[。！？；!?;\r\n]|\.(?=\s|$)/u)) {
+    let target = sentence.trimStart()
+    const verb = REQUEST_VERB.exec(target)
+    if (verb) target = target.slice(verb[0].length)
+    else if (!target.startsWith('/')) continue
+
+    let command = COMMAND_TARGET.exec(target)
+    while (command) {
+      if (command[1]) commands.add(command[1])
+      const rest = target.slice(command[0].length)
+      const next = NEXT_TARGET.exec(rest)
+      if (next) {
+        target = rest.slice(next[0].length).replace(REQUEST_VERB, '')
+      } else {
+        const comma = /^\s*[,，]\s*/u.exec(rest)
+        if (!comma) break
+        const clause = rest.slice(comma[0].length)
+        const nextVerb = REQUEST_VERB.exec(clause)
+        if (!nextVerb) break
+        target = clause.slice(nextVerb[0].length)
+      }
+      command = COMMAND_TARGET.exec(target)
+    }
+  }
+  return commands
+}
+
+/** Return the deduped union of trigger refs from matching override entries. */
 export function extractMatchedTriggers(userText: string, overrides: UserOverrideEntry[]): string[] {
   if (!userText || overrides.length === 0) return []
   const haystack = userText.toLowerCase()
+  const requestedCommands = requestedStrategyCommands(haystack)
   const matched = new Set<string>()
   for (const entry of overrides) {
-    for (const kw of entry.keywords) {
-      if (haystack.includes(kw.toLowerCase())) {
-        for (const trigger of entry.triggers) matched.add(trigger)
-        break // one keyword hit → all triggers added, no need to check siblings
-      }
+    const matches = STRATEGIC_OVERRIDE_IDS.has(entry.id)
+      ? entry.keywords.some((keyword) => requestedCommands.has(keyword.toLowerCase()))
+      : entry.keywords.some((keyword) => haystack.includes(keyword.toLowerCase()))
+    if (matches) {
+      for (const trigger of entry.triggers) matched.add(trigger)
     }
   }
   return [...matched]

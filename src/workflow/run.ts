@@ -15,7 +15,18 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve as pathResolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { activatePhase, completePhase } from '../checkpoint/engineHook.js'
+import { checkArtifacts } from '../checkpoint/evidence.js'
 import { readCurrentWorkflow, pause as statePause } from '../checkpoint/state.js'
+import {
+  evaluateEvidenceFreshness,
+  evaluateMandatoryGreenContent,
+  evaluateMandatoryRedEvidence,
+  snapshotEvidenceFloor,
+  TDD_DELIVER_SUB,
+  TDD_GREEN_SUB,
+  TDD_RED_SUB,
+  tddEvidenceRef,
+} from '../checkpoint/tddMandatory.js'
 // v16.0 Phase 65 T8 — the ONE upward import in this module. `{{ host.* }}` is a
 // cross-surface render mechanism that already lives in src/cli/lib (beside the two
 // install-time renderers); relocating it to the workflow layer would have to move
@@ -40,7 +51,12 @@ import {
 import { dispatchSpawn } from './lib/spawnDispatch.js'
 import { classifySpawnError, type SpawnFailure } from './lib/spawnFailure.js'
 import { loadPhases } from './loadPhases.js'
-import { type MasterName, type MasterRunOpts, runMasterOrchestrator } from './masterOrchestrator.js'
+import {
+  type MasterName,
+  type MasterRunOpts,
+  runMasterOrchestrator,
+  type TaskTddRun,
+} from './masterOrchestrator.js'
 import { loadRolePrompts, type RolePrompt } from './rolePrompts.js'
 
 export type { FallbackMaxIterationsExceededConfig } from './lib/ralphLoop.js'
@@ -482,6 +498,8 @@ export interface RunWorkflowOpts {
    *  first sub to finish would mark the whole chain complete while the rest run.
    *  Subs still write their per-phase checkpoint envelopes. */
   subOf?: string
+  /** @internal Shared only by the master and its recursive spawn driver. */
+  taskTdd?: TaskTddRun
 }
 
 /** Run a workflow YAML to complete / paused-veto / failed (activate before veto per
@@ -593,6 +611,28 @@ export async function runWorkflow(
     )
   }
   const phases = parsed.phases
+  const taskTdd = opts.subOf === 'task' ? opts.taskTdd : undefined
+  const tddStage = taskTdd && [TDD_RED_SUB, TDD_GREEN_SUB, TDD_DELIVER_SUB].includes(workflowName)
+  const evidenceRef = async () =>
+    tddEvidenceRef((await checkArtifacts(TDD_RED_SUB, packageRoot)).found)
+  const matches = (left: Awaited<ReturnType<typeof evidenceRef>>, right: typeof left) =>
+    left !== undefined &&
+    right !== undefined &&
+    left.path === right.path &&
+    left.sha256 === right.sha256
+  const mandatoryFailure = async (
+    message: string,
+    phasesRun: number,
+  ): Promise<WorkflowRunResult> => {
+    await completePhase({
+      phaseId: workflowName,
+      status: 'complete',
+      lastTask: `FAILED: mandatory TDD verification: ${message}`,
+      transitionWorkflowComplete: false,
+    })
+    return { status: 'failed', phasesRun, lastPhaseId: phases[phasesRun - 1]?.id ?? phases[0]?.id }
+  }
+  let redFloor: Awaited<ReturnType<typeof snapshotEvidenceFloor>> | undefined
   for (let i = 0; i < phases.length; i++) {
     const ph = phases[i]
     if (!ph) continue
@@ -648,7 +688,7 @@ export async function runWorkflow(
 
     // v2 `phase.gate` 4-level ref pre-flight。Fail-soft per ADR 0029 (eval throw → warn + 视为 fired=true),
     // EXCEPT undefined-variable (static config bug) → fail-closed per ADR 0029 Amendment (4.23.2, issue #5).
-    if ('gate' in ph && ph.gate) {
+    if ('gate' in ph && ph.gate && !(tddStage && ph.gate === taskTdd?.gate)) {
       let fires = true
       try {
         fires = await resolveJudgmentGate(ph.gate, gateContext, packageRoot)
@@ -670,6 +710,7 @@ export async function runWorkflow(
         }
       }
       if (!fires) {
+        if (tddStage) return mandatoryFailure(`required phase ${ph.id} was skipped`, i)
         skippedPhases.push(ph.id)
         await completePhase({
           phaseId: ph.id,
@@ -690,6 +731,24 @@ export async function runWorkflow(
       'fallback' in ph && ph.fallback?.max_iterations_exceeded
         ? (ph.fallback.max_iterations_exceeded as FallbackMaxIterationsExceededConfig)
         : undefined
+    if (i === 0 && tddStage && taskTdd) {
+      try {
+        const ref = await evidenceRef()
+        if (workflowName === TDD_RED_SUB) {
+          redFloor = await snapshotEvidenceFloor(ref?.path)
+        } else {
+          const accepted = workflowName === TDD_GREEN_SUB ? taskTdd.red : taskTdd.green
+          if (!matches(ref, accepted)) {
+            return mandatoryFailure(
+              'the accepted evidence path or SHA-256 is missing or changed before dispatch',
+              i,
+            )
+          }
+        }
+      } catch (err) {
+        return mandatoryFailure(`pre-dispatch evidence check failed: ${(err as Error).message}`, i)
+      }
+    }
     const r = await _dispatchSkillStub.fn(skillName, ph, {
       maxIter,
       ...(fallback ? { fallback } : {}),
@@ -799,6 +858,51 @@ export async function runWorkflow(
       transitionWorkflowComplete,
     })
   }
+  // Publish accepted refs only after the worker and evidence checks both pass.
+  if (taskTdd && tddStage) {
+    try {
+      const ref = await evidenceRef()
+      if (!ref) return mandatoryFailure('tdd-evidence.md is missing', phases.length)
+      if (workflowName === TDD_DELIVER_SUB) {
+        if (!matches(ref, taskTdd.green)) {
+          return mandatoryFailure(
+            'accepted GREEN path or SHA-256 changed during delivery',
+            phases.length,
+          )
+        }
+      } else {
+        const red = workflowName === TDD_RED_SUB
+        if (!red && (ref.path !== taskTdd.red?.path || ref.sha256 === taskTdd.red.sha256)) {
+          return mandatoryFailure(
+            'GREEN must update the accepted RED file at the same path',
+            phases.length,
+          )
+        }
+        const findings = red
+          ? await evaluateMandatoryRedEvidence(ref.path, { expectedSha256: ref.sha256 })
+          : await evaluateMandatoryGreenContent(ref.path, ref.sha256)
+        if (red) {
+          if (!redFloor) return mandatoryFailure('RED freshness snapshot missing', phases.length)
+          findings.push(...(await evaluateEvidenceFreshness(ref.path, redFloor, 'red')))
+        }
+        for (const f of findings) {
+          if (f.kind === 'warn') console.warn(`⚠️ mandatory TDD warning (${f.id}): ${f.message}`)
+        }
+        const blocks = findings.filter((f) => f.kind === 'block')
+        if (blocks.length) {
+          return mandatoryFailure(
+            blocks.map((f) => `${f.id}: ${f.message}`).join(' | '),
+            phases.length,
+          )
+        }
+        if (red) taskTdd.red = ref
+        else taskTdd.green = ref
+      }
+    } catch (err) {
+      return mandatoryFailure(`evidence check failed: ${(err as Error).message}`, phases.length)
+    }
+  }
+
   return {
     status: 'complete',
     phasesRun: phases.length,

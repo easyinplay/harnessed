@@ -47,6 +47,7 @@ import type { Command } from 'commander'
 import type { AdoptRefusal, AdoptSuccess } from '../checkpoint/adoptSlot.js'
 import { type ClaimInput, verifyCompletionClaim } from '../checkpoint/completionClaim.js'
 import type { CurrentWorkflowV1Type } from '../checkpoint/schema/currentWorkflow.v1.js'
+import { mandatoryRedEntry, TDD_DELIVER_SUB, TDD_GREEN_SUB } from '../checkpoint/tddMandatory.js'
 import { checkPathSafe, checkSafeSegment } from '../manifest/lib/path-guard.js'
 import {
   HOST_IDS,
@@ -299,7 +300,7 @@ export async function runCheckpointStart(
   if (opts.handoffReady) {
     try {
       checkSafeSegment(sub)
-      const { seedLedger } = await import('../checkpoint/ledger.js')
+      const { seedLedger, taskPlanViolations } = await import('../checkpoint/ledger.js')
       const plan = await parsePlan(opts.plan).catch(() => null)
       if (!plan || (plan.master !== undefined && plan.master !== sub)) {
         throw new Error('--handoff-ready requires a valid --plan for this master')
@@ -310,6 +311,16 @@ export async function runCheckpointStart(
         for (const entry of ledger) checkSafeSegment(entry.sub)
       } catch {
         throw new Error('--handoff-ready requires a valid --plan ledger')
+      }
+      // Phase 92 — same structural validation as the normal/nested paths: a
+      // /task plan that misses the mandatory entry's marker, misorders the RED
+      // step after implementation, or drops task-code entirely is not what the
+      // planner emits. Reject before the enrollment write.
+      const handoffPlanViolations = taskPlanViolations(plan, sub)
+      if (handoffPlanViolations.length > 0) {
+        throw new Error(
+          `--handoff-ready --plan is not a consistent generated /task plan: ${handoffPlanViolations.join('; ')}`,
+        )
       }
       const { enrollHandoffRun } = await import('../checkpoint/state.js')
       const path = await enrollHandoffRun(sub, ledger)
@@ -413,6 +424,27 @@ export async function runCheckpointStart(
     // fail-soft — the pre-check must never break start.
   }
   const plan = await parsePlan(opts.plan)
+  // Phase 92 — direct seeding and nested expansion both require a complete
+  // /task plan before writing the ledger. Other masters may omit the plan.
+  if (!plan && sub === 'task') {
+    deps.error(
+      '[harnessed] checkpoint start refused: task requires a valid --plan from `harnessed gates task`',
+    )
+    deps.exit(1)
+    return
+  }
+  if (plan) {
+    const { taskPlanViolations } = await import('../checkpoint/ledger.js')
+    const violations = taskPlanViolations(plan, sub)
+    if (violations.length > 0) {
+      deps.error(
+        `[harnessed] checkpoint start refused: the --plan is not a consistent generated /task plan — re-generate it with \`harnessed gates ${sub}\`:`,
+      )
+      for (const v of violations) deps.error(`  - ${v}`)
+      deps.exit(1)
+      return
+    }
+  }
   let checkpointPath: string | undefined
   let nestedMaster = false
 
@@ -434,8 +466,8 @@ export async function runCheckpointStart(
   if (!nestedMaster) {
     const activated = await activatePhase(sub)
     checkpointPath = activated.checkpointPath
-    // D3 graceful degrade — seed the ledger only when a plan is supplied; a
-    // missing/empty/invalid --plan leaves an empty ledger, no error.
+    // D3 graceful degrade for other masters — without a valid plan, leave an
+    // empty ledger. Task already requires a valid plan above.
     if (plan) {
       const { seedLedger } = await import('../checkpoint/ledger.js')
       const { mutateSubProgress } = await import('../checkpoint/state.js')
@@ -590,15 +622,95 @@ export async function runCheckpointComplete(
   const boundaryBlocks: string[] = []
   try {
     const { checkTddBoundary, isTddEvidencePath } = await import('../checkpoint/tddBoundary.js')
+    const { isMandatoryRedCompletion } = await import('../checkpoint/tddMandatory.js')
+    // Phase 92 — at the mandatory RED acceptance point the evidence is red-only
+    // BY DESIGN: the green side does not exist yet, and the strict chain
+    // evaluation below owns the red-side demand. The legacy boundary's
+    // evidence-one-sided block encodes the pre-Phase-92 full-cycle contract
+    // (one leaf, both sides), so it is suppressed for exactly this completion
+    // — and nothing else is: evidence-empty, test-file-deleted and
+    // assertions-weakened all still run, and a non-mandatory completion with
+    // the same red-only file still blocks one-sided.
+    const redOnlyMode = isMandatoryRedCompletion(preLedger, sub)
     const evidenceArtifact = result.found.find((f) => isTddEvidencePath(f.path))
     if (evidenceArtifact) {
       for (const f of await checkTddBoundary(process.cwd(), evidenceArtifact.path)) {
+        if (redOnlyMode && f.id === 'evidence-one-sided') continue
         if (f.kind === 'block') boundaryBlocks.push(`boundary(${f.id}): ${f.message}`)
         else deps.warn(`⚠️ [harnessed] boundary warning (${f.id}): ${f.message}`)
       }
     }
   } catch {
     // fail-open — a boundary fault must never block a legitimate completion.
+  }
+
+  // ── Phase 92 — mandatory TDD evidence chain. When the ledger carries the
+  // mandatory marker (seeded from a gates plan whose mandatory clause fired),
+  // completing the RED step demands strict red evidence (SKIPPED never counts)
+  // and completing the GREEN step demands an accepted RED plus the updated
+  // red→green chain record. These blocks are NOT bypassable by --force: the plan
+  // excludes forced overrides from mandatory evidence by definition, so the
+  // escape for a misclassified task is `checkpoint fail` + re-planning with
+  // corrected facts — never an audited bypass. Evaluation faults fail CLOSED
+  // (a mandatory check that cannot run is a check that did not pass). ──
+  const mandatoryBlocks: string[] = []
+  try {
+    const tm = await import('../checkpoint/tddMandatory.js')
+    const { isTddEvidencePath: isTddEvidence } = await import('../checkpoint/tddBoundary.js')
+    if (tm.isMandatoryRedCompletion(preLedger, sub)) {
+      const evidenceArtifact = result.found.find((f) => isTddEvidence(f.path))
+      if (!evidenceArtifact) {
+        mandatoryBlocks.push(
+          'mandatory RED evidence missing: no tdd-evidence.md among the resolved artifacts',
+        )
+      } else {
+        for (const f of await tm.evaluateMandatoryRedEvidence(evidenceArtifact.path, {
+          ...(before?.started_at ? { notBefore: before.started_at } : {}),
+        })) {
+          if (f.kind === 'block') mandatoryBlocks.push(`mandatory-red(${f.id}): ${f.message}`)
+          else deps.warn(`⚠️ [harnessed] mandatory RED warning (${f.id}): ${f.message}`)
+        }
+      }
+    } else if (tm.isMandatoryGreenCompletion(preLedger, sub)) {
+      const redEntry = tm.mandatoryRedEntry(preLedger)
+      for (const v of tm.verifyAcceptedRed(redEntry)) {
+        mandatoryBlocks.push(`mandatory-green(red-not-accepted): ${v}`)
+      }
+      const redRef = tm.tddEvidenceRef(redEntry?.evidence)
+      if (!redRef) {
+        mandatoryBlocks.push(
+          'mandatory-green(no-red-ref): the accepted RED step recorded no tdd-evidence.md ref — the chain has nothing to bind the green record to',
+        )
+      } else {
+        for (const f of await tm.evaluateMandatoryGreenEvidence(redRef)) {
+          if (f.kind === 'block') mandatoryBlocks.push(`mandatory-green(${f.id}): ${f.message}`)
+          else deps.warn(`⚠️ [harnessed] mandatory GREEN warning (${f.id}): ${f.message}`)
+        }
+      }
+    } else if (tm.isMandatoryDeliverCompletion(preLedger, sub)) {
+      // The delivery invariant: the chain may not close before a verified GREEN
+      // from the required implementation step. Ledger-scoped only — the strict
+      // GREEN content and chain binding were enforced at task-code completion,
+      // so no file is re-read here. Non-bypassable like the rest of the chain:
+      // --force cannot override it even though it CAN jump the serial-order
+      // guard, and the workflow remaining uncloseable is the designed outcome
+      // of a chain the user chose to break (the escape is fail + re-plan).
+      for (const v of tm.verifyAcceptedGreen(preLedger)) {
+        mandatoryBlocks.push(`mandatory-deliver(green-not-verified): ${v}`)
+      }
+    }
+  } catch (e) {
+    mandatoryBlocks.push(
+      `mandatory-tdd-evaluation-failed: ${(e as Error).message} — a mandatory check that cannot run is a check that did not pass`,
+    )
+  }
+  if (mandatoryBlocks.length > 0) {
+    deps.error(
+      `[harnessed] checkpoint complete BLOCKED: ${sub} — ${mandatoryBlocks.length} mandatory TDD violation(s) (--force CANNOT override these; if the task is genuinely not TDD-mandatory, run \`checkpoint fail\` and re-plan with corrected facts):`,
+    )
+    for (const m of mandatoryBlocks) deps.error(`  - ${m}`)
+    deps.exit(1)
+    return
   }
 
   // ── T2.7 D-1 — the completion promise, verified on the LIVE path. `isComplete` is
@@ -734,7 +846,14 @@ export async function runCheckpointComplete(
         const acceptedAttempt = { ...attempt, accepted_digest: claim.attemptDigest }
         marked = marked.map((e) => (e.sub === sub ? { ...e, result_attempt: acceptedAttempt } : e))
       }
-      allResolved = nextPending(marked) === null
+      // Previously seeded mandatory plans may still contain skipped steps. Preserve
+      // their ledger entries but never interpret missing delivery as completion.
+      allResolved =
+        nextPending(marked) === null &&
+        (!mandatoryRedEntry(marked) ||
+          [TDD_GREEN_SUB, TDD_DELIVER_SUB].every((name) =>
+            marked.some((e) => e.sub === name && e.gate_fired && e.status === 'done'),
+          ))
       // Keep mark, terminal decision and checkpoint file publication in the same
       // critical section. Reopen/start cannot pass between validation and publication.
       await publish()
