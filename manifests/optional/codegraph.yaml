@@ -46,8 +46,8 @@ spec:
     cmd: "codegraph uninstall --yes"
   upstream_health:
     stability: stable
-    last_check: "2026-09-10"
-    last_known_good_version: "1.6.0"
+    last_check: "2026-12-10"
+    last_known_good_version: "1.6.7"
     fallback_action: warn
   signed_by: easyinplay
   platforms:

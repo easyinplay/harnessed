@@ -87,10 +87,10 @@ spec:
         timeout_ms: 5000
   upstream_health:
     stability: stable
-    last_check: "2026-09-10"
+    last_check: "2026-12-10"
     # Phase 57 — the marketplace-declared version, NOT the repo git tag. See the
     # install.git_ref comment above for why the tag is the wrong source here.
-    last_known_good_version: "2.13.0"
+    last_known_good_version: "2.15.0"
     fallback_action: warn
   signed_by: easyinplay
   platforms:

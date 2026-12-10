@@ -56,8 +56,8 @@ spec:
         marker: { path: SKILL.md, contains: "name: playwright-cli" }
   upstream_health:
     stability: stable
-    last_check: "2026-09-10"
-    last_known_good_version: "1.5.25"
+    last_check: "2026-12-10"
+    last_known_good_version: "0.262.0"
     fallback_action: warn
   signed_by: easyinplay
   platforms:

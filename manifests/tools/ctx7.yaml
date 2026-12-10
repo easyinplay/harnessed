@@ -33,8 +33,8 @@ spec:
     cmd: "npm uninstall -g ctx7"
   upstream_health:
     stability: stable
-    last_check: "2026-09-10"
-    last_known_good_version: "0.5.11"
+    last_check: "2026-12-10"
+    last_known_good_version: "0.13.3"
     fallback_action: warn
   signed_by: easyinplay
   platforms:
