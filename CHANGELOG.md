@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-11
+
+### Changed
+
+- Managed tasks now require test-driven development whenever the TDD judgment fires: core business logic, algorithms, data processing, a high regression risk or a high-reliability requirement, including a plain `core_logic` or `algorithm` task type. A new `/task` plan runs clarify, test, code, deliver. `task-test` is the RED step: it writes only the failing tests and records the expected assertion failure, and `harnessed prompt task-code` refuses to issue an implementation prompt until RED evidence for the current task and attempt is accepted. `task-code` is the only production-implementation step; it reruns the same tests and records GREEN, and `harnessed checkpoint complete task-deliver` refuses delivery until GREEN evidence from the same task and attempt is accepted. The test step can no longer be removed by a skip or by a task-type label: a new plan without it is refused, and it can be skipped only through an explicit `gate ... = false` decision. Evidence from another phase or attempt, a `SKIPPED` marker, a failed or unaccepted checkpoint, or a `--force` override does not count. Mixed runner output such as `1 failed, 3 passed` is rejected, and zero tests and environment errors are told apart from assertion failures. Headless `harnessed run` applies the same decisions and checks, with no silent fallback to the earlier flow. Low-risk CRUD, styling and documentation tasks keep `code` then `deliver` when no mandatory signal is present, and standalone `/task-test` still runs the full loop. The gate verifies workflow markers, artifact identity and order; it does not run a test command quoted in a result file and does not prevent manual source edits. Existing ledgers stay readable and earlier evidence is not backfilled.
+- `/office-hours` and `/plan-ceo-review` are judged independently in `/discuss-strategic`. `/office-hours` runs for a new project, a new milestone or a new feature; `/plan-ceo-review` runs for a new project or a major release. Both run only when both fire. A direct request for one of them overrides only that gate and enters the strategic tier; a command name inside prose, a link or an example is no longer treated as a request.
+- The upstream health records of 13 third-party manifests were re-verified against their registries, marketplaces and tags, with the check date now 2026-12-10: `chrome-devtools-mcp` 1.16.0, `codegraph` 1.6.7, `ecc` 2.2.3, `design-taste-frontend` `v2.5.1`, `gsd` 1.24.0, `mattpocock-skills` `v1.3.2`, `planning-with-files` 3.31.0, `ui-ux-pro-max` 2.15.0, `ctx7` 0.13.3, `exa-mcp` 3.5.1, `playwright-test` `0.262.0`, `superpowers` 7.0.2 and `tavily-mcp` 0.2.22. This is provenance metadata only: no install range or command changed.
+
 ## [5.1.0] - 2026-12-06
 
 ### Added
