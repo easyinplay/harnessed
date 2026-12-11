@@ -1,7 +1,7 @@
 ---
 status: passed
 scope: local-isolated-snapshot
-integration: not-started
+integration: real-sessions-2026-12-11
 ---
 
 # Phase 91 verification
@@ -19,4 +19,6 @@ Local acceptance passed in `D:/GitCode/harnessed-phase91-local.omIw337S/checkout
 - Windows standalone built with local Bun 1.4.5. The final smoke executed 20 child calls with isolated profiles. It exercised `--lang` inside checkpoint invocations, cold refusal and warm listing, ordinary same-volume import, and real cross-volume retention across two starts using the compiled and rebuilt npm CLI entry points. The original legacy file stayed at its path and no legacy backup rename occurred. The real ledger SHA-256 was unchanged during full-suite and smoke validation.
 - Independent startup review cleared both remaining findings: actual option positions agree with the checked Commander declarations, and cross-volume legacy data is retained on a subsequent startup. TDD and earlier review evidence are in [progress.md](progress.md).
 
-Local evidence: `D:/GitCode/harnessed-phase91-local.omIw337S/verification.CUjLmFHq/` (`build.log`, `vitest.log`, `binary.log`, `smoke-6I5BQu/`). No live models, release CI, remote writes, commit, push, tag or publication. Compatibility requires both writers to support the protocol; a second onward transfer, cross-machine recovery, power-loss durability and writes outside harnessed are outside scope.
+Local evidence: `D:/GitCode/harnessed-phase91-local.omIw337S/verification.CUjLmFHq/` (`build.log`, `vitest.log`, `binary.log`, `smoke-6I5BQu/`). No live models, release CI, remote writes, commit, push, tag or publication.
+
+Real-session acceptance on 2026-12-11, Claude Code to Codex, installed 5.1.0 on both sides, isolated host homes: 27/27 checks passed with real session identities and three real `codex exec` runs. Three defects were found and are not fixed. Record: [REAL-SESSION-ACCEPTANCE.md](REAL-SESSION-ACCEPTANCE.md). Compatibility requires both writers to support the protocol; a second onward transfer, cross-machine recovery, power-loss durability and writes outside harnessed are outside scope.
