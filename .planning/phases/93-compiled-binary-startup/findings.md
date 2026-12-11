@@ -84,6 +84,23 @@ Bundle-only builds with Bun 1.4.5 (`--format=cjs --minify --bytecode --outdir`).
 - The other 7.9 MB is the bytecode of the program itself.
 - Not tried: embedding the asset bundle as a file instead of a module. Whether Bun supports that for `--compile`, and what it would do to the first-run unpack, was not checked.
 
+## Finding 6: the npm channel spends its time in the Node module loader
+
+`node dist/cli.mjs --version` measured 240.2 ms (median of 15 runs, Node v26.15.0, isolated root) against a 34.0 ms `node -e 0` floor. One `--cpu-prof` run sampled 266 ms. Functions with the most self time:
+
+| Function | Self time | Share |
+|---|---|---|
+| `internalModuleStat` | 38.7 ms | 14.5% |
+| `compileSourceTextModule` | 34.6 ms | 13.0% |
+| `lstat` | 19.9 ms | 7.5% |
+| `read` | 16.8 ms | 6.3% |
+| `readFileUtf8` | 13.1 ms | 4.9% |
+| `wrapSafe` | 10.7 ms | 4.0% |
+
+- The time goes into resolving and compiling module specifiers in the Node ESM loader, not into harnessed's own initialization.
+- `NODE_COMPILE_CACHE` did not help: 379.8 ms median and an empty cache directory. The cause was not investigated.
+- Not tried: bundling the external dependencies into the output, so that the loader resolves fewer specifiers. This is a separate change from the binary options below.
+
 ## Options
 
 | Option | Change | `--version` | Binary size |
@@ -102,5 +119,5 @@ Option A is recommended: every command and every hook pays the startup cost, whi
 
 - macOS and Linux builds. Only Windows x64 was built locally.
 - The update rehearsal and installer rehearsal in CI against a bytecode binary.
-- The npm channel. `node dist/cli.mjs --version` measured 188 to 228 ms against a 38 ms `node -e 0` floor (Node v26.15.0) and was not profiled.
+- The npm channel beyond one profile run (Finding 6). No fix was tried there.
 - A Bun 1.4.5 binary on live Claude Code or Codex hosts.

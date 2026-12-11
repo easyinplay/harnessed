@@ -50,7 +50,7 @@ The local acceptance in [VERIFICATION.md](VERIFICATION.md) ran in an isolated sn
 
 | Step | Check | Observed |
 |---|---|---|
-| 25 | SHA-256 and mtime of every file under the source root, compared with the snapshot taken at the freeze | Unchanged. |
+| 25 | SHA-256 and mtime of every file under the source root, except the static unpacked `assets` directory, compared with the snapshot taken at the freeze | Unchanged. One file, the store. |
 | 26 | `harnessed prompt ship-preflight --json` and `harnessed checkpoint complete ship-preflight` | Both exit 1, `workflow source is frozen for handoff`. |
 | 27 | `harnessed checkpoint handoff --to codex` | The same transfer ID. |
 
