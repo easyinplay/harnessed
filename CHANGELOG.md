@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The compiled binaries now build with Bun 1.4.5 instead of Bun 1.3.14, in the release workflow and in the binary and installer smoke jobs. The build flags are unchanged. In a controlled same-source Windows x64 measurement (median of 15 interleaved runs) `harnessed --version` took 95.1 ms instead of 149.0 ms, and the binary grew from 102.9 MB to 119.6 MB.
+
 ## [5.1.1] - 2026-12-11
 
 ### Changed
