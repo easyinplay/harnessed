@@ -1,0 +1,90 @@
+# Compiled binary startup: where the time goes
+
+## Question
+
+The installed standalone `harnessed.exe` (5.1.0) needs about 125 to 150 ms for `--version`, while a Bun standalone built from a hello-world entry starts in about 12 ms. Locate the gap before changing anything.
+
+## Method
+
+- Wall-clock medians from PowerShell `Measure-Command`, 15 to 20 runs after two warm-ups, Windows 11, hot file cache.
+- Every binary in the comparison table was built from the same source (`ad412d11`) and ran with `HARNESSED_ROOT_OVERRIDE` pointing at a scratch root. Runs were interleaved across the binaries, one round each, to cancel machine-load drift.
+- Bun 1.3.14 came from the official release and its SHA-256 matched the published `SHASUMS256.txt`. Bun 1.4.5 is the local install and the latest release on 2026-12-11.
+- Step timings come from a scratch copy of `src/compile/entry.ts` plus `src/cli.ts` with a timestamp after each step, compiled the way the product is. The scratch files and binaries were deleted after the measurements.
+
+## Finding 1: most of the time passes before the first line of harnessed code
+
+- A hello-world standalone with Bun 1.4.5 reaches its first line in about 5 ms and exits after about 12 ms.
+- The same probe inside a harnessed build reads 51 to 53 ms at the first line of `src/compile/entry.ts` (Bun 1.4.5). The entry imports only five small modules at top level.
+- `--internal-update-identity` prints the version before any dynamic import and still needs 96 to 102 ms in the installed binary.
+- The difference is JavaScriptCore parsing the whole bundled output on every start. All 725 modules are linked into one file, and `bun build --compile --minify` ships it as source.
+
+So the earlier hypothesis, that the gap is the CLI's own initialization, is wrong. It was corrected by these measurements.
+
+## Finding 2: harnessed's own initialization is about 21 ms
+
+Step timings for `--version` in the instrumented build:
+
+| Step | Bun 1.4.5, current flags | Bun 1.4.5, with `--bytecode` |
+|---|---|---|
+| Before the entry's first line | 51 to 53 ms | 12.9 ms |
+| Asset stage in the compiled entry | 1.4 ms | 0.4 ms |
+| 40 eager command-module imports | 13 to 14 ms | 7.3 ms |
+| Ledger key migration | 1.6 ms | 1.2 ms |
+| Commander registration of 34 commands | 4.9 ms | 1.3 ms |
+
+- The embedded 2.2 MB asset JSON costs 0.8 ms to import in a compiled binary. It is not a target.
+- The largest imports are `audit` (4.8 ms), `workflowStore` (1.9 to 2.1 ms), `agents-md` (1.5 to 1.8 ms), `exempt-gateguard` (1.1 ms) and `install` (1.0 to 1.2 ms).
+- With bytecode the remaining harnessed-owned work is about 10 ms. Registering only the invoked command would save at most 6 to 7 ms, which does not justify a refactor of `src/cli.ts`.
+
+## Finding 3: same source, different build
+
+Medians of 15 interleaved runs, Windows x64:
+
+| Build | `--version` | `inject-state` | Binary size |
+|---|---|---|---|
+| Installed 5.1.0, CI build on Bun 1.3.14 | 147.8 ms | 152.8 ms | 102.8 MB |
+| Bun 1.3.14, current flags | 149.0 ms | 157.0 ms | 102.9 MB |
+| Bun 1.3.14, `--format esm --splitting` | 122.3 ms | 130.0 ms | 102.9 MB |
+| Bun 1.3.14, `--format esm --bytecode` | 99.5 ms | 106.5 ms | 124.7 MB |
+| Bun 1.4.5, current flags | 95.1 ms | 97.9 ms | 119.6 MB |
+| Bun 1.4.5, `--format esm --splitting` | 74.9 ms | 83.8 ms | 119.6 MB |
+| Bun 1.4.5, `--format esm --bytecode` | 38.7 ms | 43.3 ms | 129.8 MB |
+| Bun 1.4.5, `--format esm --splitting --bytecode` | 42.3 ms | 44.6 ms | 127.8 MB |
+
+- The local Bun 1.3.14 build reproduces the installed binary (149.0 ms against 147.8 ms), so the build environment is not a factor.
+- The Bun version alone is worth 54 ms (149.0 to 95.1 ms). `--bytecode` is worth another 56 ms (95.1 to 38.7 ms).
+- `--bytecode` needs `--format esm`: without an explicit format Bun defaults the bytecode output to CommonJS, and `src/compile/entry.ts` uses top-level `await`.
+- `--splitting` is free in size but only moves the parse cost to the moment each chunk loads, because `src/cli.ts` still imports every command module eagerly.
+- `--splitting --bytecode` is 3.6 ms slower than `--bytecode` alone and 2.0 MB smaller. It is not a better trade.
+
+## Finding 4: the bytecode build passes the local smoke checks
+
+Binary built with Bun 1.4.5 and `--format esm --bytecode` from `ad412d11`:
+
+| Check | Expected | Actual |
+|---|---|---|
+| `--version` | `5.1.1` | `5.1.1` |
+| `setup --dry-run` workflow lines | 34 | 34 |
+| Second `--version` run | no unpack line | no unpack line |
+| `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true` |
+
+## Options
+
+| Option | Change | `--version` | Binary size |
+|---|---|---|---|
+| A | Bun 1.4.5 and `--format esm --bytecode` in `scripts/build-binary.mjs` | 38.7 ms, down 74% | 129.8 MB, up 27.0 MB |
+| B | Bun 1.4.5 and `--format esm --splitting` | 74.9 ms, down 49% | 119.6 MB, up 16.8 MB |
+| C | Bun 1.3.14 and `--format esm --splitting` | 122.3 ms, down 17% | 102.9 MB, up 0.06 MB |
+
+Option A is recommended: every command and every hook pays the startup cost, while the larger download is paid once per install or update.
+
+## Decision needed
+
+`TODOS.md` keeps binary size open ("whether to accept the Bun runtime cost"). Options A and B settle part of that question by accepting a larger binary. The maintainer chooses the option.
+
+## Not verified
+
+- macOS and Linux builds. Only Windows x64 was built locally.
+- The update rehearsal and installer rehearsal in CI against a bytecode binary.
+- The npm channel. `node dist/cli.mjs --version` measured 188 to 228 ms against a 38 ms `node -e 0` floor (Node v26.15.0) and was not profiled.
+- A Bun 1.4.5 binary on live Claude Code or Codex hosts.
