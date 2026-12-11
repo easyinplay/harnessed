@@ -4,38 +4,38 @@
 Re-verify all 13 stale third-party manifest rows against authoritative upstream evidence, update only evidence-backed `last_known_good_version` values plus today's `last_check`, then commit and push the CI repair.
 
 ## Next Step
-Collect the three upstream evidence reports and reconcile them into the manifest edits.
+No remaining actions. CI passed 9/9.
 
 ## Current Phase
-Phase 1
+Phase 5 (complete)
 
 ## Phases
 
 ### Phase 1: Requirements & Discovery
 - [x] Read the CI freshness gate contract: stamp today only after re-verification; npm rows use registry versions, marketplace rows use the published marketplace manifest version, git rows use tags or HEAD evidence.
-- [ ] Collect authoritative evidence for all 13 stale rows.
-- [ ] Document every observed version and UNKNOWNs in findings.md.
-- **Status:** in_progress
+- [x] Collect authoritative evidence for all 13 stale rows.
+- [x] Document every observed version and UNKNOWNs in findings.md.
+- **Status:** complete
 
 ### Phase 2: Planning & Structure
-- [ ] Decide exact per-manifest values; do not guess unavailable evidence.
-- [ ] Limit edits to the 13 stale manifests and this planning directory.
-- **Status:** pending
+- [x] Decide exact per-manifest values; do not guess unavailable evidence.
+- [x] Limit edits to the 13 stale manifests and this planning directory.
+- **Status:** complete
 
 ### Phase 3: Implementation
-- [ ] Apply evidence-backed manifest edits.
-- [ ] Record skipped or unresolved rows without masking them.
-- **Status:** pending
+- [x] Apply evidence-backed manifest edits.
+- [x] Record skipped or unresolved rows without masking them.
+- **Status:** complete
 
 ### Phase 4: Testing & Verification
-- [ ] Run the freshness gate and schema/diff checks.
-- [ ] Confirm no unrelated files changed.
-- **Status:** pending
+- [x] Run the freshness gate and schema/diff checks.
+- [x] Confirm no unrelated files changed.
+- **Status:** complete
 
 ### Phase 5: Delivery
-- [ ] Commit and push only the scoped repair after verification.
-- [ ] Watch the pushed CI quality gate and report the result.
-- **Status:** pending
+- [x] Commit and push only the scoped repair after verification.
+- [x] Watch the pushed CI quality gate and report the result.
+- **Status:** complete
 
 ## Decisions Made
 | Decision | Rationale |
