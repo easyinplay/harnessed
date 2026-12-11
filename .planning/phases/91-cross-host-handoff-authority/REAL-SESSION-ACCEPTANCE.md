@@ -108,6 +108,21 @@ The message says the file does not carry the completion marker, which is false. 
 
 In a repository with no workflow for the session, `harnessed checkpoint complete ship-preflight --result "..."` prints `checkpoint complete: ship-preflight (evidence: none_declared)` and exits 0. It writes the per-sub checkpoint file, the store gets no record, and `harnessed status --recover` still says `no ledger`. Run A hit this after its failed claim. `checkpoint fail` in the same state exits 1. Suggested fix: refuse with a message that names the missing ledger, or print a warning and exit non-zero.
 
+## Resolution of D1 to D3
+
+Fixed test first after the release of 5.1.1. The RED and GREEN records are in [tdd-evidence.md](tdd-evidence.md), the delivery checks are in [verification-evidence.md](verification-evidence.md), and the user-facing notes are under `Unreleased` in `CHANGELOG.md`. Each row below was re-run on the rebuilt CLI in isolated host homes.
+
+| Defect | Change | Re-checked result |
+|---|---|---|
+| D1 | `canonicalHandoffRoot` in `src/checkpoint/state.ts` reads a root in native separator spelling, drops one trailing separator and never a root's own, and names the refused path. A relative path, `.` and `..` segments, a doubled separator, a drive-relative, a root-relative and a UNC path are still refused. `configuredHome` was not changed. | All four rows of the D1 table return a transfer ID. So do a trailing separator on `CLAUDE_CONFIG_DIR` and both spellings of `HARNESSED_ROOT_OVERRIDE`. `CODEX_HOME=relative/home` exits 1 with `error: malformed handoff root: relative/home`. |
+| D2 | `verifyCompletionClaim` in `src/checkpoint/completionClaim.ts` decodes the file by its byte order mark: UTF-8, UTF-16 LE and UTF-16 BE. A leading mark is removed before the attempt line is matched, and the attempt digest stays the SHA-256 of the raw bytes. | All three rows of the D2 table are accepted with `evidence: verified`. A UTF-16 file without a mark is still not recognised. |
+| D3 | `runCheckpointComplete` in `src/cli/checkpoint.ts` prints one warning on stderr when the session has no workflow record. It names the sub, says that only the checkpoint envelope was written, and points to `harnessed gates` and `harnessed checkpoint start`. | Exit 0 and the `checkpoint complete` line as before, the warning on stderr, and `status --recover` still prints `no ledger — run gates + start`. |
+
+Two points differ from the text above.
+
+1. D3 keeps exit 0 and prints a warning instead of refusing. Standalone research and ledger-free checkpoints depend on completing without a ledger, and a refusal would break them. The sentence that `checkpoint fail` exits 1 in the same state describes the contract of `fail` itself, which exits non-zero after it records a failure; it is not a refusal for a missing ledger.
+2. The fix for D1 went into `canonicalHandoffRoot` and not into `configuredHome`, as the D1 text suggested. `HARNESSED_ROOT_OVERRIDE` passes through the same check, and normalising every descriptor field there would have changed more paths than the handoff needs.
+
 ## Observations that need no code change
 
 1. With custom homes, the receiving session must also set the source host's home variable, plus `HARNESSED_PLATFORM`. The receiving side resolves the source root from its own environment. `docs/checkpoint-handoff.md` does not say so. Run A failed for this reason.

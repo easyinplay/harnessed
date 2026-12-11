@@ -29,7 +29,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { Command } from 'commander'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ownerPath } from '../../src/checkpoint/ownerPath.js'
@@ -710,6 +710,165 @@ it('serializes simultaneous claims by two receiving sessions', async () => {
   expect(['first', 'second']).toContain(claimed)
   expect(Object.keys(store.workflows)).toEqual([`${key}::${claimed}`])
   expect(store.workflows[`${key}::${claimed}`].handoff_authority.session_id).toBe(claimed)
+})
+
+// ── Phase 91 D1 — a handoff root that is spelled, not canonical ──────────────
+//
+// Git Bash hands native programs `C:/…` spelled with forward slashes, and a
+// shell variable often carries a trailing separator. Neither names a different
+// directory, but `canonicalHandoffRoot` compared the spelling itself
+// (`resolve(path) !== path`) and refused the handoff as `malformed handoff root`
+// — without saying which root.
+//
+// TDD: written RED. Both spellings are accepted wherever a handoff root is read
+// (the freeze target, the claim source, the state root override); a root that is
+// genuinely malformed is still refused, now naming the path as given.
+
+const RESPELLINGS = ['forward slashes', 'trailing separator'] as const
+
+/** The same directory, spelled the way a shell hands it over. Outside win32 the
+ *  forward-slash spelling IS the native one, so that cell only exercises it. */
+function respell(native: string, variant: (typeof RESPELLINGS)[number]): string {
+  if (variant === 'trailing separator') return `${native}${sep}`
+  return process.platform === 'win32' ? native.replaceAll('\\', '/') : native
+}
+
+const UUID = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
+
+it.each(RESPELLINGS)('freezes for a target home spelled with %s', async (variant) => {
+  mkdirSync(srcRoot, { recursive: true })
+  vi.stubEnv('CLAUDE_CONFIG_DIR', respell(join(home, '.claude'), variant))
+  vi.stubEnv('CODEX_SESSION_ID', 'spelled-target-source')
+  expect((await startHandoff('--plan', handoffPlan)).code).toBe(0)
+  const { freezeHandoffSource } = await import('../../src/checkpoint/state.js')
+  const id = await freezeHandoffSource('claude')
+  expect(id).toMatch(UUID)
+  const store = JSON.parse(readFileSync(join(destRoot, 'workflows.json'), 'utf8'))
+  expect(store.workflows[`${key}::spelled-target-source`].handoff_authority.frozen).toMatchObject({
+    transfer_id: id,
+    target_host: 'claude',
+    target_root: realpathSync.native(srcRoot),
+  })
+})
+
+it.each(RESPELLINGS)('claims from a source home spelled with %s', async (variant) => {
+  vi.stubEnv('HARNESSED_PLATFORM', 'claude')
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', srcRoot)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', respell(join(home, '.claude'), variant))
+  vi.stubEnv('CLAUDE_CODE_SESSION_ID', 'spelled-source')
+  expect((await startHandoff('--plan', handoffPlan)).code).toBe(0)
+  const { claimHandoff, freezeHandoffSource } = await import('../../src/checkpoint/state.js')
+  const id = await freezeHandoffSource('codex')
+  vi.stubEnv('HARNESSED_PLATFORM', 'codex')
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', destRoot)
+  vi.stubEnv('CODEX_SESSION_ID', 'spelled-target')
+  const claim = await claimHandoff('claude', id)
+  expect(claim).toMatchObject({ source_host: 'claude', target_session_id: 'spelled-target' })
+})
+
+it.each(RESPELLINGS)('freezes under a state root override spelled with %s', async (variant) => {
+  vi.stubEnv('HARNESSED_PLATFORM', 'claude')
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', srcRoot)
+  vi.stubEnv('CLAUDE_CODE_SESSION_ID', 'override-source')
+  expect((await startHandoff('--plan', handoffPlan)).code).toBe(0)
+  // The enrollment stays under the native spelling: only the freeze sees this one.
+  vi.stubEnv('HARNESSED_ROOT_OVERRIDE', respell(srcRoot, variant))
+  const { freezeHandoffSource } = await import('../../src/checkpoint/state.js')
+  expect(await freezeHandoffSource('codex')).toMatch(UUID)
+})
+
+// A genuinely malformed root stays refused, and the refusal names the path as given.
+it.each([
+  ['relative-home', 'malformed handoff root: relative-home'],
+  ['relative/home', /malformed handoff root: relative\/home$/],
+] as const)('refuses a non-absolute handoff root (%s), naming it', async (value, message) => {
+  vi.stubEnv('CODEX_SESSION_ID', 'malformed-target-source')
+  expect((await startHandoff('--plan', handoffPlan)).code).toBe(0)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', value)
+  const { freezeHandoffSource } = await import('../../src/checkpoint/state.js')
+  await expect(freezeHandoffSource('claude')).rejects.toThrow(message)
+})
+
+// Phase 91 D1 guards — the spellings that must STAY malformed once a forward
+// slash and one trailing separator are read as the native spelling. The `.`,
+// `..` and doubled-separator roots are built from the real fixture home: they
+// name a directory that exists and is canonical, so the refusal is about the
+// spelling alone.
+
+/** Enroll under the fixture's own home, then offer `value` as the freeze
+ *  target. The refusal must name it exactly as given. */
+async function refuseMalformedRoot(value: string): Promise<void> {
+  vi.stubEnv('CODEX_SESSION_ID', 'malformed-target-source')
+  expect((await startHandoff('--plan', handoffPlan)).code).toBe(0)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', value)
+  const { freezeHandoffSource } = await import('../../src/checkpoint/state.js')
+  await expect(freezeHandoffSource('claude')).rejects.toThrow(`malformed handoff root: ${value}`)
+}
+
+// [label, the root as offered to the freeze]. Built at run time: every cell
+// gets a fresh fixture home.
+const SPELLING_ROOTS = [
+  ['a dot segment', () => `${dirname(home)}${sep}.${sep}${basename(home)}`],
+  ['a dot-dot segment', () => `${dirname(home)}${sep}unused${sep}..${sep}${basename(home)}`],
+  ['a doubled separator', () => `${dirname(home)}${sep}${sep}${basename(home)}`],
+  ['two trailing separators', () => `${home}${sep}${sep}`],
+] as const
+
+it.each(SPELLING_ROOTS)('refuses a handoff root with %s, naming it', async (_label, root) => {
+  await refuseMalformedRoot(root())
+})
+
+// Drive-relative, root-relative and UNC paths exist on win32 alone: elsewhere
+// `/a/b` and `//server/share` are ordinary absolute paths.
+it.skipIf(process.platform !== 'win32').each([
+  ['a drive-relative path', 'C:'],
+  ['a root-relative path', '\\a\\b'],
+  ['a forward-slashed root-relative path', '/a/b'],
+  ['a UNC path', '\\\\server\\share'],
+  ['a forward-slashed UNC path', '//server/share'],
+] as const)('refuses %s as a handoff root, naming it', async (_label, value) => {
+  await refuseMalformedRoot(value)
+})
+
+// ── Phase 91 D2 — a result file that starts with a byte order mark ───────────
+//
+// The writer of a result file can prepend a byte order mark unasked. The
+// attempt line is then not the first line the UTF-8-only decode sees, so
+// `checkpoint complete --result-file <file> --wait 5` polls a file that carries
+// the right attempt and the right promise until it times out. TDD: written RED.
+
+/** [label, byte order mark, encoding]. */
+const BOM_MARKS = [
+  ['UTF-8', [0xef, 0xbb, 0xbf], 'utf8'],
+  ['UTF-16 LE', [0xff, 0xfe], 'utf16le'],
+  ['UTF-16 BE', [0xfe, 0xff], 'utf16be'],
+] as const
+
+/** `text` in `encoding`, the byte order mark prepended. UTF-16 BE is the UTF-16
+ *  LE buffer with every byte pair swapped: Buffer has no BE encoding, and
+ *  TextDecoder only ever yields UTF-8. */
+function withByteOrderMark(
+  text: string,
+  mark: readonly number[],
+  encoding: (typeof BOM_MARKS)[number][2],
+): Buffer {
+  const body = Buffer.from(text, encoding === 'utf16be' ? 'utf16le' : encoding)
+  return Buffer.concat([Buffer.from(mark), encoding === 'utf16be' ? body.swap16() : body])
+}
+
+it.each(BOM_MARKS)('completes from a %s-marked result file', async (_label, mark, encoding) => {
+  git('init', '--quiet')
+  seedAttempt()
+  // task-code declares progress.md, so the evidence guard asks for it once the
+  // claim can be read. The fixture supplies it and the completion stays unforced.
+  writeFileSync(join(repo, 'progress.md'), 'Fixture evidence for checkpoint complete.\n')
+  const result = await dispatch()
+  mkdirSync(dirname(result.file), { recursive: true })
+  writeFileSync(result.file, withByteOrderMark(result.contents, mark, encoding))
+  const completed = await checkpointCli(...completeArgs(result.file, '--wait', '5'))
+  const detail = 'err' in completed ? completed.err : completed.out
+  expect(completed.code, detail).toBe(0)
+  expect((await currentEntry())?.status).toBe('done')
 })
 
 const builtCliEntry = process.env.HARNESSED_CHECKPOINT_SMOKE_ENTRY

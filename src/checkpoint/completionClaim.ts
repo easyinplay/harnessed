@@ -54,6 +54,24 @@ export interface ClaimResult {
   attemptDigest?: string
 }
 
+/** Phase 91 D2 — decode a result file by its byte order mark. PowerShell 5.1
+ *  writes `EF BB BF`, `FF FE` or `FE FF` ahead of the text unasked; under a
+ *  UTF-8-only read the mark hides a first attempt line and a UTF-16 body is
+ *  not text at all. No mark is UTF-8, as before: a markless UTF-16 file is not
+ *  guessed at. */
+function decodeResultFile(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le')
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    // Buffer has no big-endian encoding. Every byte pair of a COPY is swapped
+    // (swap16 is in place, and the raw bytes must survive for the digest);
+    // swap16 refuses an odd length, so a trailing odd byte is dropped first.
+    const body = bytes.subarray(2)
+    const even = body.length % 2 === 1 ? body.subarray(0, -1) : body
+    return Buffer.from(even).swap16().toString('utf16le')
+  }
+  return bytes.toString('utf8')
+}
+
 export async function verifyCompletionClaim(input: ClaimInput): Promise<ClaimResult> {
   if (input.resultFile) {
     let bytes: Buffer
@@ -62,7 +80,8 @@ export async function verifyCompletionClaim(input: ClaimInput): Promise<ClaimRes
     } catch {
       return { verdict: 'incomplete', source: input.resultFile }
     }
-    const text = bytes.toString('utf8')
+    // A byte order mark that survived decoding is not part of the first line.
+    const text = decodeResultFile(bytes).replace(/^\uFEFF/, '')
     const lines = text.split(/\r?\n/).filter((line) => line.startsWith(ATTEMPT_PREFIX))
     return {
       verdict: isComplete(text) ? 'complete' : 'incomplete',

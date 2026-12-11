@@ -990,6 +990,18 @@ export async function runCheckpointComplete(
     }
   }
 
+  // Phase 91 D3 — a session with no workflow record has no ledger to mark, so
+  // this call wrote the checkpoint envelope and nothing else. Exit 0 and the
+  // envelope stay: standalone research and ledger-free checkpoints depend on
+  // them. Without this line `checkpoint complete` reads as a recorded completion.
+  if (before === null) {
+    deps.warn(
+      `⚠️ [harnessed] no active workflow for this session: nothing was marked in any ledger for ${sub}; ` +
+        'only the checkpoint envelope was written. ' +
+        'To record this sub, run `harnessed gates <master>` and `harnessed checkpoint start <master>` first.',
+    )
+  }
+
   deps.log(`[harnessed] checkpoint complete: ${sub} (evidence: ${evidenceStatus})`)
   deps.exit(0)
   return

@@ -72,6 +72,11 @@ async function runCli(argv: string[]): Promise<CliResult> {
   const err = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     stderr += `${args.map(String).join(' ')}\n`
   })
+  // Phase 91 D3 — advisories reach the operator through console.warn; collect
+  // them into stderr too (sister: tests/unit/checkpoint-result-wait.test.ts).
+  const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    stderr += `${args.map(String).join(' ')}\n`
+  })
   const program = new Command().exitOverride()
   registerCheckpoint(program)
   let code = 0
@@ -88,6 +93,7 @@ async function runCli(argv: string[]): Promise<CliResult> {
     exit.mockRestore()
     log.mockRestore()
     err.mockRestore()
+    warn.mockRestore()
   }
   return { code, stdout, stderr }
 }
@@ -357,5 +363,30 @@ describe('cli/checkpoint — start/complete/fail', () => {
     expect(arg?.transitionWorkflowComplete).toBe(false)
     expect((await readCurrentWorkflow())?.status).toBe('complete')
     expect((await readCurrentWorkflow())?.sub_progress?.at(-1)?.status).toBe('done')
+  })
+
+  // Phase 91 D3 — `checkpoint complete` on a session with NO workflow record
+  // (`readCurrentWorkflow` → null) prints `checkpoint complete` and exits 0 while
+  // nothing is marked in any ledger: `markIfSeeded` has nothing to seed into, so
+  // only the checkpoint envelope is written. TDD: written RED — the exit code and
+  // the envelope write stay, and stderr must say what was and was not recorded.
+  it('cell 13 — no workflow record: exit 0, envelope written, and stderr names what was not marked', async () => {
+    const args = ['checkpoint', 'complete', 'task-code', '--result', '<promise>COMPLETE</promise>']
+    const unowned = await runCli(args)
+    expect(unowned.code).toBe(0)
+    expect(completePhase).toHaveBeenCalledTimes(1)
+    expect(unowned.stderr).toContain('no active workflow')
+    expect(unowned.stderr).toContain('task-code')
+    expect(unowned.stderr).toContain('checkpoint envelope')
+    expect(unowned.stderr).toContain('harnessed checkpoint start')
+    expect(unowned.stderr).not.toContain('completion promise unverified')
+
+    // With a workflow record the completion is owned, so the warning is absent.
+    vi.mocked(readCurrentWorkflow).mockResolvedValue(ledger([]))
+    vi.mocked(completePhase).mockClear()
+    const owned = await runCli(args)
+    expect(owned.code).toBe(0)
+    expect(completePhase).toHaveBeenCalledTimes(1)
+    expect(owned.stderr).not.toContain('no active workflow')
   })
 })

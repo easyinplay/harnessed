@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The compiled binaries now build with Bun 1.4.5 instead of Bun 1.3.14, in the release workflow and in the binary and installer smoke jobs. The build flags are unchanged. In a controlled same-source Windows x64 measurement (median of 15 interleaved runs) `harnessed --version` took 95.1 ms instead of 149.0 ms, and the binary grew from 102.9 MB to 119.6 MB.
 
+### Fixed
+
+- `harnessed checkpoint handoff` and `harnessed checkpoint adopt` no longer refuse a host home or a `HARNESSED_ROOT_OVERRIDE` that is spelled with forward slashes or ends with a path separator. Git Bash hands native programs a home as `C:/...`, so a session there could not freeze or claim a transfer. A relative path, `.` and `..` segments, a doubled separator, a drive-relative path, a root-relative path and a UNC path are still refused, and the error now names the path: `malformed handoff root: <path>`.
+- `harnessed checkpoint complete --result-file` now reads a result file that starts with a byte order mark in UTF-8, UTF-16 LE or UTF-16 BE, the encodings Windows PowerShell 5.1 writes. A `Checkpoint-Attempt:` line on the first line of such a file was not found and the completion waited until `result-wait-timeout`. A UTF-16 file without a byte order mark is still not recognised.
+- `harnessed checkpoint complete` now prints a warning on stderr when the session has no workflow record. The command printed `checkpoint complete` and exited 0 while nothing was marked in any ledger. The exit code and the checkpoint envelope are unchanged, because standalone research and ledger-free checkpoints depend on them.
+
 ## [5.1.1] - 2026-12-11
 
 ### Changed

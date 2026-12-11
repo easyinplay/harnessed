@@ -356,25 +356,34 @@ export async function enrollHandoffRun(
 
 // Resolve the existing prefix, but never create the other host's root.
 async function canonicalHandoffRoot(path: string, allowMissing = false): Promise<string> {
+  // Phase 91 D1 — compare in the native separator spelling: Git Bash hands a
+  // root over as `C:/…` and a shell variable often carries a trailing
+  // separator, and neither names a different directory. The refusal still
+  // prints the path as it was given.
+  const native = process.platform === 'win32' ? path.replaceAll('/', '\\') : path
+  // One trailing separator is dropped, but never a root's own (`C:\`, `C:/`, `/`):
+  // what is left of those is not absolute, or is still a bare separator.
+  const body = native.endsWith(sep) ? native.slice(0, -1) : native
+  const spelled = isAbsolute(body) && !body.endsWith(sep) ? body : native
   if (
-    !isAbsolute(path) ||
-    resolve(path) !== path ||
     path.includes('\0') ||
-    (process.platform === 'win32' && path.startsWith('\\\\'))
+    !isAbsolute(spelled) ||
+    resolve(spelled) !== spelled ||
+    (process.platform === 'win32' && spelled.startsWith('\\\\'))
   ) {
-    throw new WorkflowStateError('malformed handoff root')
+    throw new WorkflowStateError(`malformed handoff root: ${path}`)
   }
   let entry: Awaited<ReturnType<typeof lstat>>
   try {
-    entry = await lstat(path)
+    entry = await lstat(spelled)
   } catch (error) {
     if (!allowMissing || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    const parent = dirname(path)
-    if (parent === path) throw error
-    return join(await canonicalHandoffRoot(parent, true), basename(path))
+    const parent = dirname(spelled)
+    if (parent === spelled) throw error
+    return join(await canonicalHandoffRoot(parent, true), basename(spelled))
   }
-  const canonical = await realpath(path)
-  if (!entry.isDirectory() || normalizeRepoKey(path) !== normalizeRepoKey(canonical)) {
+  const canonical = await realpath(spelled)
+  if (!entry.isDirectory() || normalizeRepoKey(spelled) !== normalizeRepoKey(canonical)) {
     throw new WorkflowStateError('handoff root is not a canonical directory')
   }
   return canonical
