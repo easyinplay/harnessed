@@ -16,6 +16,7 @@
 - Interleaved 15 timing runs across eight binaries. Recorded the medians in `findings.md`.
 - Ran `--version`, `setup --dry-run`, the idempotent second run and `scripts/runtime-channel-smoke.mjs` on the Bun 1.4.5 bytecode build. All passed.
 - Deleted the scratch directory with the experiment binaries (1.7 GB) and the `assets/5.1.1` directory that one measurement run had unpacked into the real state root.
+- Split the size growth of option A with bundle-only builds: 16.8 MB from the Bun version, 10.2 MB from the bytecode, of which 2.26 MB is the asset bundle (see "Finding 5" in `findings.md`).
 
 ### Release status: 5.1.1
 
@@ -43,3 +44,5 @@
 | `bun build --compile --bytecode` failed with "await can only be used inside an async function" | Bytecode defaults to CommonJS. Pass `--format esm`. |
 | `--splitting --bytecode` without a format failed with "Code splitting is currently only supported when format is set to esm" | Same fix: pass `--format esm`. |
 | One measurement ran a locally built binary against the real state root and unpacked `assets/5.1.1` there | Removed the directory. Later runs used `HARNESSED_ROOT_OVERRIDE`. |
+| `bun build --bytecode --outfile` without `--compile` failed with "ESM bytecode requires --compile" | Built the probe bundles as CommonJS. |
+| The same probe failed with "cannot write multiple output files without an output directory" | Used `--outdir` instead of `--outfile`. |

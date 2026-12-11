@@ -54,6 +54,7 @@ Medians of 15 interleaved runs, Windows x64:
 - The local Bun 1.3.14 build reproduces the installed binary (149.0 ms against 147.8 ms), so the build environment is not a factor.
 - The Bun version alone is worth 54 ms (149.0 to 95.1 ms). `--bytecode` is worth another 56 ms (95.1 to 38.7 ms).
 - `--bytecode` needs `--format esm`: without an explicit format Bun defaults the bytecode output to CommonJS, and `src/compile/entry.ts` uses top-level `await`.
+- Bun writes ESM bytecode only together with `--compile` (`error: ESM bytecode requires --compile`), so the bundle-only probe below had to use CommonJS.
 - `--splitting` is free in size but only moves the parse cost to the moment each chunk loads, because `src/cli.ts` still imports every command module eagerly.
 - `--splitting --bytecode` is 3.6 ms slower than `--bytecode` alone and 2.0 MB smaller. It is not a better trade.
 
@@ -67,6 +68,21 @@ Binary built with Bun 1.4.5 and `--format esm --bytecode` from `ad412d11`:
 | `setup --dry-run` workflow lines | 34 | 34 |
 | Second `--version` run | no unpack line | no unpack line |
 | `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true` |
+
+## Finding 5: where option A's 27 MB go
+
+Bundle-only builds with Bun 1.4.5 (`--format=cjs --minify --bytecode --outdir`). Bun reports the bytecode as a separate `.jsc` file next to the bundle.
+
+| Entry | Bundle source | Bytecode |
+|---|---|---|
+| No imports | 16 B | 432 B |
+| The 2.2 MB asset bundle, imported as JSON | 2,255,293 B | 2,262,664 B |
+| The same bundle imported as text, parsed with `JSON.parse` | 2,255,323 B | 2,255,928 B |
+
+- The Bun version accounts for 16.8 MB of the growth (102.9 to 119.6 MB). The bytecode accounts for 10.2 MB (119.6 to 129.8 MB).
+- 2.26 MB of the bytecode is the asset bundle: Bun stores its contents a second time in the bytecode. Importing it as text does not change that.
+- The other 7.9 MB is the bytecode of the program itself.
+- Not tried: embedding the asset bundle as a file instead of a module. Whether Bun supports that for `--compile`, and what it would do to the first-run unpack, was not checked.
 
 ## Options
 
