@@ -6,10 +6,9 @@ Find where the standalone binary spends its startup time, then cut it without a 
 
 ## Next Step
 
-1. CI on the Bun 1.4.5 pin commit: binary smoke, installer smoke and runtime channel smoke on all three systems.
-2. After the next release that carries the pin, repeat the local timing on the released Windows binary.
-3. The maintainer decides whether to enable `--format esm --bytecode` as well (56 ms more, 10.2 MB more; see `findings.md`).
-4. Decide what to do about Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root).
+1. After the next release that carries the pin, repeat the local timing on the released Windows binary.
+2. The maintainer decides whether to enable `--format esm --bytecode` as well (56 ms more, 10.2 MB more; see `findings.md`).
+3. Decide what to do about Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root).
 
 ## Current Phase
 
@@ -42,7 +41,7 @@ Phase 5 (verify and ship)
 
 ### Phase 5: Verify and ship
 - [x] Local checks on the official-script Bun 1.4.5 build: version, 34 workflows, idempotent unpack, `update --dry-run`, the swap itself, runtime channel smoke.
-- [ ] Binary smoke, installer smoke and runtime channel smoke green on all three CI systems.
+- [x] Binary smoke, installer smoke and runtime channel smoke green on all three CI systems (run `48821775304` on `904d985b`, 9 of 9 jobs on attempt 2).
 - [ ] Local timing repeated on a CI-built Windows binary (after the next release).
 - **Status:** in progress
 

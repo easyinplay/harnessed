@@ -4,7 +4,7 @@
 
 ### Current Status
 
-- Phase 5: the local checks on the Bun 1.4.5 build passed. CI on the pin commit is next.
+- Phase 5: the local checks on the Bun 1.4.5 build passed and CI on the pin commit `904d985b` passed 9 of 9 jobs. The timing on a released Windows binary waits for the next release.
 - Release 5.1.1: published to npm and GitHub. See "Release status" below.
 
 ### Actions Taken
@@ -22,6 +22,7 @@
 - Built the 5.1.1 source with the official script on Bun 1.4.5 into a scratch directory: 119,568,896 bytes. `--version`, the 34 workflow lines, the idempotent second run, `update --dry-run` and `scripts/runtime-channel-smoke.mjs` passed.
 - Ran the real swap of the CI update rehearsal locally with `HARNESSED_ROOT_OVERRIDE` set. The swap worked, but the step wrote into the real `~/.claude` (Finding 7 in `findings.md`). Restored the machine from the tool's own backups: the 34 skill dirs byte for byte, the `hooks.SessionStart` subtree equal to the backed-up one, the ledger hashes of the restored skills, `assets/5.1.1` removed, `bin-backup/5.0.15/harnessed.exe` rebuilt from the retained `.bak`. `harnessed doctor` of the installed 5.1.0 reports the same 34 stale skills and no orphaned hooks as before.
 - Added a comment to the CI update rehearsal step that it is for clean runners only.
+- Pushed the Bun 1.4.5 pin (`6b16f8e5`) and the Phase 93 records (`904d985b`) to main. CI run `48821775304` failed two Windows jobs on its first attempt: `runtime-channel-smoke.mjs` could not remove `tools\node.exe` of its `node-npm` fixture (`EBUSY`), and `installer-oneliner-setup-shadow.test.ts` hit `spawnSync powershell.exe ETIMEDOUT`. The Bun build step and the other 457 test files passed. A rerun of the failed jobs passed 9 of 9, so both failures were runner transients and no code changed.
 - Not restored: `version` and `rendered_at` of the 34 ledger entries and the `update-reminder` `installedAt` in `state.json`, which now carry the rehearsal's timestamp. Asset versions other than 5.1.0 that the gc removed are derived data and are unpacked again by the binary that owns them.
 
 ### Release status: 5.1.1
@@ -51,6 +52,7 @@
 | Bun 1.4.5, current flags, `update --dry-run` | preview only | preview only | Passed |
 | Bun 1.4.5, current flags, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true` | Passed |
 | Installed 5.1.0 `harnessed doctor` after the restoration | 34 stale skills, no orphaned hooks | 34 stale skills, no orphaned hooks | Passed |
+| CI on `904d985b` with Bun 1.4.5 | 9 of 9 | attempt 1 failed 2 Windows jobs; attempt 2, 9 of 9 success | Passed after a rerun of the failed jobs |
 
 ### Errors
 
@@ -63,3 +65,5 @@
 | The same probe failed with "cannot write multiple output files without an output directory" | Used `--outdir` instead of `--outfile`. |
 | The npm token created in the ego browser was printed into the session when the script's stderr was read | Deleted that token on npmjs.com, created a replacement whose value went only into a local file, and set the GitHub secret from that file. |
 | The local update rehearsal changed the real `~/.claude` although `HARNESSED_ROOT_OVERRIDE` was set | Restored from the tool's backups (see "Actions Taken"). Root cause in Finding 7; the CI step now says it is for clean runners only. |
+| CI `48821775304` attempt 1, Windows binary smoke: `EBUSY: resource busy or locked, unlink '...\harnessed-runtime-CwTBXV\tools\node.exe'` | The `node-npm` fixture cleanup raced another process on the runner. The rerun passed. The cleanup keeps `force: false` on purpose, so no retry was added. |
+| CI `48821775304` attempt 1, Windows test: `spawnSync powershell.exe ETIMEDOUT` in `installer-oneliner-setup-shadow.test.ts` | The rerun passed with the same code. Not reproduced, not changed. |

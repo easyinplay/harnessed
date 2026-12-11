@@ -143,7 +143,7 @@ Found while running the last two checks above on the developer machine.
 
 ## Not verified
 
-- macOS and Linux builds on Bun 1.4.5. Only Windows x64 was built locally; CI covers the other two.
+- A Bun 1.4.5 binary on a machine other than a CI runner. CI run `48821775304` on `904d985b` built it on Ubuntu, macOS and Windows with Bun 1.4.5 and passed the binary smoke, the installer smoke and the runtime channel smoke on each (9 of 9 jobs on attempt 2; the first attempt lost two Windows jobs to a fixture cleanup `EBUSY` and a `powershell.exe` timeout, and a rerun passed).
 - Startup time of a CI-built Bun 1.4.5 binary. The numbers above come from local builds of the same source and flags.
 - The update rehearsal and installer rehearsal in CI against a bytecode binary.
 - The npm channel beyond one profile run (Finding 6). No fix was tried there.
