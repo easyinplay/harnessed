@@ -6,11 +6,14 @@ Find where the standalone binary spends its startup time, then cut it without a 
 
 ## Next Step
 
-The maintainer picks an option in `findings.md` (A, B or C). Then Phase 4 changes `scripts/build-binary.mjs` and the Bun version pins in `.github/workflows/ci.yml` and `.github/workflows/publish.yml`.
+1. CI on the Bun 1.4.5 pin commit: binary smoke, installer smoke and runtime channel smoke on all three systems.
+2. After the next release that carries the pin, repeat the local timing on the released Windows binary.
+3. The maintainer decides whether to enable `--format esm --bytecode` as well (56 ms more, 10.2 MB more; see `findings.md`).
+4. Decide what to do about Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root).
 
 ## Current Phase
 
-Phase 3 (decision pending)
+Phase 5 (verify and ship)
 
 ## Phases
 
@@ -28,29 +31,33 @@ Phase 3 (decision pending)
 
 ### Phase 3: Decide size against speed
 - [x] Record the options with their measured startup time and binary size.
-- [ ] Maintainer ruling.
-- **Status:** waiting for the maintainer
+- [x] Maintainer ruling: upgrade Bun to the latest version. The build flags were not named and stay as they are.
+- **Status:** complete (Bun 1.4.5; `--bytecode` remains open)
 
 ### Phase 4: Implement
-- [ ] Add the chosen flags to `scripts/build-binary.mjs`.
-- [ ] Update the Bun version pins if the option needs a newer Bun.
-- [ ] Add a `CHANGELOG.md` entry under `## [Unreleased]` with the measured numbers.
-- **Status:** not started
+- [x] Move the three Bun version pins to 1.4.5 (`.github/workflows/ci.yml`, `.github/workflows/publish.yml`).
+- [x] No change to the flags in `scripts/build-binary.mjs`; that follows only if `--bytecode` is approved.
+- [x] Add a `CHANGELOG.md` entry under `## [Unreleased]` with the measured numbers.
+- **Status:** complete
 
 ### Phase 5: Verify and ship
+- [x] Local checks on the official-script Bun 1.4.5 build: version, 34 workflows, idempotent unpack, `update --dry-run`, the swap itself, runtime channel smoke.
 - [ ] Binary smoke, installer smoke and runtime channel smoke green on all three CI systems.
-- [ ] Local timing repeated on the CI-built Windows binary.
-- **Status:** not started
+- [ ] Local timing repeated on a CI-built Windows binary (after the next release).
+- **Status:** in progress
 
 ## Decisions Made
 
 | Decision | Rationale |
 |---|---|
 | Measure before changing code | The house rule from Phase 51 and Phase 54. The first hypothesis was wrong and the measurements replaced it. |
+| Bun 1.4.5 with the current flags | The maintainer asked for the Bun upgrade on 2026-12-11. 54 ms saved for 16.8 MB more, with no change to the build script. |
+| No `--bytecode` in this step | It was not named in the request. It needs `--format esm`, costs 10.2 MB more and has not run through the CI update and installer rehearsals. |
 | No `--splitting` | It is free in size but saves less than `--bytecode`, and adds nothing on top of it. |
 | No lazy command registration in `src/cli.ts` | With bytecode the whole registration costs 1.3 ms and the unused imports about 5 ms. Not worth a refactor of the entry. |
 | No native helper for hooks | The standalone floor is about 12 ms. The remaining time is harnessed's own work, not the runtime. |
+| Never run the update swap rehearsal against a real install | Finding 7: the step changes the real `~/.claude` even with `HARNESSED_ROOT_OVERRIDE` set. |
 
 ## Blocked
 
-- Phase 4 waits on the maintainer ruling in Phase 3.
+- The timing on a CI-built binary waits for the next release that carries the pin.

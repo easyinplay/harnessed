@@ -4,8 +4,8 @@
 
 ### Current Status
 
-- Phase 3: waiting for the maintainer to choose an option.
-- Release 5.1.1: tag pushed, publish blocked. See "Release status" below.
+- Phase 5: the local checks on the Bun 1.4.5 build passed. CI on the pin commit is next.
+- Release 5.1.1: published to npm and GitHub. See "Release status" below.
 
 ### Actions Taken
 
@@ -18,6 +18,11 @@
 - Deleted the scratch directory with the experiment binaries (1.7 GB) and the `assets/5.1.1` directory that one measurement run had unpacked into the real state root.
 - Split the size growth of option A with bundle-only builds: 16.8 MB from the Bun version, 10.2 MB from the bytecode, of which 2.26 MB is the asset bundle (see "Finding 5" in `findings.md`).
 - Profiled the npm channel once: 240.2 ms median, with the self time in Node's ESM loader. `NODE_COMPILE_CACHE` brought no gain. No fix was tried (see "Finding 6" in `findings.md`).
+- Moved the three Bun version pins to 1.4.5 and added the `## [Unreleased]` entry. The build flags are unchanged.
+- Built the 5.1.1 source with the official script on Bun 1.4.5 into a scratch directory: 119,568,896 bytes. `--version`, the 34 workflow lines, the idempotent second run, `update --dry-run` and `scripts/runtime-channel-smoke.mjs` passed.
+- Ran the real swap of the CI update rehearsal locally with `HARNESSED_ROOT_OVERRIDE` set. The swap worked, but the step wrote into the real `~/.claude` (Finding 7 in `findings.md`). Restored the machine from the tool's own backups: the 34 skill dirs byte for byte, the `hooks.SessionStart` subtree equal to the backed-up one, the ledger hashes of the restored skills, `assets/5.1.1` removed, `bin-backup/5.0.15/harnessed.exe` rebuilt from the retained `.bak`. `harnessed doctor` of the installed 5.1.0 reports the same 34 stale skills and no orphaned hooks as before.
+- Added a comment to the CI update rehearsal step that it is for clean runners only.
+- Not restored: `version` and `rendered_at` of the 34 ledger entries and the `update-reminder` `installedAt` in `state.json`, which now carry the rehearsal's timestamp. Asset versions other than 5.1.0 that the gc removed are derived data and are unpacked again by the binary that owns them.
 
 ### Release status: 5.1.1
 
@@ -26,6 +31,9 @@
 - Annotated tag `v5.1.1` pushed. Publish run `48791742348` failed in `npm publish` with `E404 ... PUT https://registry.npmjs.org/harnessed`. The binary jobs were skipped, npm still serves 5.1.0 as `latest`, and there is no GitHub release.
 - Cause: the `NPM_TOKEN` secret was set on 2026-09-09 and a granular npm token lasts at most 90 days, so it expired around 2026-12-08. The same signature is recorded in the session memory for the previous expiry.
 - Recovery: rotate the secret, then rerun `48791742348` in full (not `--failed`, because the binary jobs are skipped rather than failed).
+- The secret was rotated on 2026-12-11 and the run was rerun in full (attempt 2): `npm publish` and the three binary jobs succeeded.
+- Registry check: `dist-tags.latest` is 5.1.1, published at 2026-12-11T15:30:21Z. GitHub release `v5.1.1` is not a draft and carries the three binaries with their `.sha256` and `.sha256.sig` files.
+- The new npm token expires on 2027-03-11. npm announces that granular tokens with 2FA bypass that can publish directly are revoked around January 2027, so publishing has to move to trusted publishing (OIDC) before the next release after that.
 
 ### Test Results
 
@@ -33,10 +41,16 @@
 |---|---|---|---|
 | CI on `ad412d11` | 9 of 9 | 9 of 9 success | Passed |
 | `release-preflight` on `ad412d11` | 4 of 4 pass | 4 of 4 pass | Passed |
-| Publish run `48791742348` | success | failure at `npm publish` (E404) | Blocked on the npm token |
+| Publish run `48791742348` | success | attempt 1 failed at `npm publish` (E404); attempt 2 success, 4 of 4 jobs | Passed after the token rotation |
 | Bytecode build, `--version` | `5.1.1` | `5.1.1` | Passed |
 | Bytecode build, `setup --dry-run` | 34 workflows | 34 workflows | Passed |
 | Bytecode build, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true` | Passed |
+| Bun 1.4.5, current flags, `--version` | `5.1.1` | `5.1.1` | Passed |
+| Bun 1.4.5, current flags, `setup --dry-run` | 34 workflows | 34 workflows | Passed |
+| Bun 1.4.5, current flags, second `--version` run | no unpack line | no unpack line | Passed |
+| Bun 1.4.5, current flags, `update --dry-run` | preview only | preview only | Passed |
+| Bun 1.4.5, current flags, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true` | Passed |
+| Installed 5.1.0 `harnessed doctor` after the restoration | 34 stale skills, no orphaned hooks | 34 stale skills, no orphaned hooks | Passed |
 
 ### Errors
 
@@ -47,3 +61,5 @@
 | One measurement ran a locally built binary against the real state root and unpacked `assets/5.1.1` there | Removed the directory. Later runs used `HARNESSED_ROOT_OVERRIDE`. |
 | `bun build --bytecode --outfile` without `--compile` failed with "ESM bytecode requires --compile" | Built the probe bundles as CommonJS. |
 | The same probe failed with "cannot write multiple output files without an output directory" | Used `--outdir` instead of `--outfile`. |
+| The npm token created in the ego browser was printed into the session when the script's stderr was read | Deleted that token on npmjs.com, created a replacement whose value went only into a local file, and set the GitHub secret from that file. |
+| The local update rehearsal changed the real `~/.claude` although `HARNESSED_ROOT_OVERRIDE` was set | Restored from the tool's backups (see "Actions Taken"). Root cause in Finding 7; the CI step now says it is for clean runners only. |

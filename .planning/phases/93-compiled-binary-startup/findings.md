@@ -111,13 +111,40 @@ Bundle-only builds with Bun 1.4.5 (`--format=cjs --minify --bytecode --outdir`).
 
 Option A is recommended: every command and every hook pays the startup cost, while the larger download is paid once per install or update.
 
-## Decision needed
+## Options presented
 
-`TODOS.md` keeps binary size open ("whether to accept the Bun runtime cost"). Options A and B settle part of that question by accepting a larger binary. The maintainer chooses the option.
+`TODOS.md` keeps binary size open ("whether to accept the Bun runtime cost"). Options A and B settle part of that question by accepting a larger binary.
+
+## Decision: Bun 1.4.5, build flags unchanged
+
+On 2026-12-11 the maintainer asked for Bun to be upgraded to the latest version. That is the Bun half of options A and B: the three `bun-version` pins in `.github/workflows/ci.yml` and `.github/workflows/publish.yml` move from 1.3.14 to 1.4.5 and `scripts/build-binary.mjs` keeps `--compile --minify`. It accepts the 16.8 MB of the newer runtime for 54 ms on every start. The `--bytecode` flag was not named, so it is not enabled; option A's remaining 56 ms and 10.2 MB are still open.
+
+Binary built with the official script on Bun 1.4.5 from the 5.1.1 source: 119,568,896 bytes. It passed the checks that are safe to run on a machine with a real install:
+
+| Check | Expected | Actual |
+|---|---|---|
+| `--version` | `5.1.1` | `5.1.1` |
+| `setup --dry-run` workflow lines | 34 | 34 |
+| Second `--version` run | no unpack line | no unpack line |
+| `update --dry-run` | preview with the sha256 step, no writes | preview only |
+| `update` with a local source dir | working binary after the swap | exit 0, reported `updated 5.1.1 → 5.1.1`; the post-swap `--version` check was not reached |
+| `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true` |
+
+## Finding 7: the update swap rehearsal cannot be isolated with `HARNESSED_ROOT_OVERRIDE`
+
+Found while running the last two checks above on the developer machine.
+
+- `HARNESSED_ROOT_OVERRIDE` moves `detectPlatform().stateRoot`, and the compiled entry unpacks its assets there.
+- `harnessed update` takes its context from `captureHostInstallContext()` in `src/platform/hostInstallContext.ts`, which builds the descriptor with `descriptorForConfiguredHome()` and never reads the override. So `context.platform.stateRoot` stays the real `<home>/.claude/harnessed`.
+- With the override set, the real swap still wrote into the real home: `bin-backup/<version>/` (`src/cli/lib/selfUpdateBinary.ts`, `realSelfUpdateDeps`), the asset and bank gc (`src/cli/gc.ts`; every file of the real `assets/5.1.0` carries the 23:47:28 timestamp of the installed binary's next run, so the gc had removed it and the binary unpacked it again), and the owned refresh handed to the new binary (`src/cli/lib/ownedRefresh.ts`), which rewrote the 34 workflow skills under `~/.claude/skills`, `skill-hashes.json`, `state.json` and added a `SessionStart` hook to `~/.claude/settings.json` that pointed at the scratch binary.
+- Only `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR` and `LOCALAPPDATA` isolate that step, because the context is derived from the home directory. `scripts/runtime-channel-smoke.mjs` does this in its fixture; the CI step relies on a clean runner.
+- The CI step now carries a comment that says so. Restoring the machine used the tool's own backups: `backups/<timestamp>-update/` holds the skill dirs from before the overwrite, and the settings backup under `backups/<timestamp>/HOME/.claude/settings.json` is a change record whose `changes[0].value` is the previous `hooks.SessionStart` array.
+- Not fixed: `harnessed update` should take its state root from the same derivation as the rest of the CLI, or refuse to run with the override set.
 
 ## Not verified
 
-- macOS and Linux builds. Only Windows x64 was built locally.
+- macOS and Linux builds on Bun 1.4.5. Only Windows x64 was built locally; CI covers the other two.
+- Startup time of a CI-built Bun 1.4.5 binary. The numbers above come from local builds of the same source and flags.
 - The update rehearsal and installer rehearsal in CI against a bytecode binary.
 - The npm channel beyond one profile run (Finding 6). No fix was tried there.
 - A Bun 1.4.5 binary on live Claude Code or Codex hosts.
