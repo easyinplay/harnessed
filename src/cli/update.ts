@@ -25,6 +25,7 @@ import {
   updateTarget,
   validateUpdateOptions,
 } from './lib/updateCoordinator.js'
+import { rootOverrideRefusal } from './lib/updateRootOverride.js'
 
 class LegacyUpdateExit extends Error {
   constructor(readonly code: number) {
@@ -68,6 +69,15 @@ async function withLegacyUpdateLock(
   }
   const { withUpdateLock } = await import('./lib/updateLock.js')
   const context = captureHostInstallContext({ hostId: opts.platform })
+  // Phase 93 Finding 7 — the update writes under the install context and never
+  // under HARNESSED_ROOT_OVERRIDE, so it refuses while the two roots disagree.
+  // The check runs before the lock: a refused run creates no anchor file.
+  const refusal = rootOverrideRefusal(context)
+  if (refusal) {
+    console.warn(`[harnessed] ${refusal}`)
+    process.exitCode = 1
+    return
+  }
   const target = updateTarget()
   const result = await withUpdateLock(
     { stateRoot: context.platform.stateRoot, target: target.target },

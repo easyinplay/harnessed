@@ -29,6 +29,13 @@ vi.mock('../../src/cli/lib/refreshOwnedUpdate.js', () => ({ refreshOwnedUpdate: 
 vi.mock('../../src/cli/lib/updateAdapters/registry.js', () => ({
   executeRegisteredUpdate: vi.fn(),
 }))
+// Phase 93 Finding 7 — the apply-mode cases below reach `updateSelf`. The
+// version probe resolves null, so no case ever queries the real registry.
+vi.mock('../../src/cli/lib/version-check.js', async (orig) => ({
+  ...(await orig<typeof import('../../src/cli/lib/version-check.js')>()),
+  fetchLatestNpmVersion: vi.fn(async () => null),
+  fetchLatestBunVersion: vi.fn(async () => null),
+}))
 
 const current = () => createUpdateComponent({ id: 'harnessed', status: 'current', verified: true })
 const dependencies = () => ({
@@ -283,7 +290,9 @@ describe('P2 first-party refresh gate', () => {
       join(assets, 'manifests', 'skill-packs', 'gsd.yaml'),
     )
     vi.stubEnv('HARNESSED_ASSETS_OVERRIDE', assets)
-    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', join(root, 'state'))
+    // Phase 93 Finding 7 — the override must name the context root of this
+    // fixture (CODEX_HOME + harnessed), or every apply-mode case is refused.
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', join(root, '.codex', 'harnessed'))
     vi.stubEnv('HARNESSED_PLATFORM', 'codex')
     vi.stubEnv('CODEX_HOME', join(root, '.codex'))
   })
@@ -441,5 +450,46 @@ describe('P2 first-party refresh gate', () => {
     } finally {
       await acquired.lock.release()
     }
+  })
+
+  // Phase 93 Finding 7 — `harnessed update` writes under the install context's
+  // state root and the host home, never under HARNESSED_ROOT_OVERRIDE. An
+  // override that names another root therefore refuses the update before the
+  // lock. The read-only modes still run.
+  const otherRoot = () => join(root, 'state')
+  const refusal = () =>
+    `harnessed update refuses to run: HARNESSED_ROOT_OVERRIDE is set to ${otherRoot()}, which is not the state root of this install (${join(root, '.codex', 'harnessed')}). The update replaces harnessed, writes its backups under that state root and refreshes the workflow skills and hooks in the host home; none of that follows HARNESSED_ROOT_OVERRIDE. Unset HARNESSED_ROOT_OVERRIDE to update that install. To rehearse an update, point HOME, USERPROFILE and CLAUDE_CONFIG_DIR (or CODEX_HOME) at a scratch directory instead.`
+
+  it.each([
+    [{ json: true }],
+    [{ all: true, json: true }],
+  ])('refuses an override that names another state root before any work with %j', async (options) => {
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot())
+    const result = await executeUpdate(options)
+    expect(result.error).toMatchObject({ kind: 'fatal', message: refusal() })
+    expect(result.status).toBe('failed')
+    expect(getUpdateExitCode(result)).toBe(1)
+    expect(refreshOwnedUpdate).not.toHaveBeenCalled()
+    expect(executeRegisteredUpdate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ json: true, dryRun: true }, 'dry-run'],
+    [{ json: true, check: true }, 'check'],
+    [{ all: true, json: true, dryRun: true }, 'dry-run'],
+    [{ all: true, json: true, check: true }, 'check'],
+  ])('is not refused in %s mode with another state root: %j', async (options, _label) => {
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot())
+    vi.mocked(executeRegisteredUpdate).mockResolvedValue(
+      buildUpdateResult({
+        mode: 'apply',
+        host: 'codex',
+        runtime: 'node',
+        components: [createUpdateComponent({ id: 'gsd', status: 'not-installed' })],
+      }),
+    )
+    const result = await executeUpdate(options)
+    expect(result.error?.message).not.toBe(refusal())
+    expect(refreshOwnedUpdate).not.toHaveBeenCalled()
   })
 })

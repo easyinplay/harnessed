@@ -6,8 +6,7 @@ Find where the standalone binary spends its startup time, then cut it without a 
 
 ## Next Step
 
-1. Fix Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root). The maintainer asked for the fix on 2026-12-12.
-2. After the next release that carries the pin and the flag, repeat the local timing on the released Windows binary.
+1. After the next release that carries the pin, the flag and the Finding 7 fix, repeat the local timing on the released Windows binary.
 
 ## Current Phase
 
@@ -45,6 +44,7 @@ Phase 5 (verify and ship)
 - [x] Binary smoke, installer smoke and runtime channel smoke green on all three CI systems (run `48821775304` on `904d985b`, 9 of 9 jobs on attempt 2).
 - [x] Local checks on the bytecode build under a scratch home: version, 34 workflows, idempotent unpack, `update --dry-run`, runtime channel smoke.
 - [x] CI update and installer rehearsals green on a bytecode binary (run `48906225364` on `027eadfa`, 9 of 9 jobs on the first attempt).
+- [x] Finding 7 fixed: `harnessed update` refuses a state root override that names another root (RED and GREEN in `tdd-evidence.md`).
 - [ ] Local timing repeated on a CI-built Windows binary (after the next release).
 - **Status:** in progress
 
@@ -59,6 +59,7 @@ Phase 5 (verify and ship)
 | No lazy command registration in `src/cli.ts` | With bytecode the whole registration costs 1.3 ms and the unused imports about 5 ms. Not worth a refactor of the entry. |
 | No native helper for hooks | The standalone floor is about 12 ms. The remaining time is harnessed's own work, not the runtime. |
 | Never run the update swap rehearsal against a real install | Finding 7: the step changes the real `~/.claude` even with `HARNESSED_ROOT_OVERRIDE` set. |
+| `harnessed update` refuses a foreign state root override instead of following it | `captureHostInstallContext()` ignores the override on purpose and tests lock that. The workflow skills and hooks live in the host home, where the override cannot move them. The refusal exits 1 before the update lock and before any write, on both channels. |
 
 ## Blocked
 

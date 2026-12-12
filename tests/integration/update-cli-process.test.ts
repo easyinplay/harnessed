@@ -150,7 +150,9 @@ describe('built update CLI process contract', () => {
       CODEX_HOME: join(home, '.codex'),
       CLAUDE_CONFIG_DIR: join(home, '.claude'),
       HARNESSED_PLATFORM: 'codex',
-      HARNESSED_ROOT_OVERRIDE: join(home, 'state'),
+      // Phase 93 Finding 7 — the override must name the context root of this
+      // fixture (CODEX_HOME + harnessed), or every applying case is refused.
+      HARNESSED_ROOT_OVERRIDE: join(home, '.codex', 'harnessed'),
       HARNESSED_SPAWN_CWD: home,
       HARNESSED_ASSETS_OVERRIDE: assets,
       NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
@@ -379,7 +381,11 @@ describe('built update CLI process contract', () => {
       resolve('bin/harnessed-update-reminder.mjs'),
       join(assets, 'bin', 'harnessed-update-reminder.mjs'),
     )
-    const child = run(['--all', '--json', '--platform', 'claude'])
+    // Phase 93 Finding 7 — with `--platform claude` the context root is the
+    // Claude one, so the override passed to this run must name that root.
+    const child = run(['--all', '--json', '--platform', 'claude'], {
+      HARNESSED_ROOT_OVERRIDE: join(home, '.claude', 'harnessed'),
+    })
     expect(child.status).toBe(0)
     expect(
       await readFile(join(home, '.claude', 'skills', 'harnessed-update', 'SKILL.md'), 'utf8'),
@@ -395,16 +401,22 @@ describe('built update CLI process contract', () => {
   })
 
   it('P2 preserves reminder opt-out and never invokes the base profile for missing third parties', async () => {
-    await mkdir(join(home, 'state'))
+    // Phase 93 Finding 7 — the preference file sits in the Claude context
+    // root, the one the `--platform claude` child reads, and the override of
+    // that run names the same root.
+    const claudeRoot = join(home, '.claude', 'harnessed')
+    await mkdir(claudeRoot, { recursive: true })
     await writeFile(
-      join(home, 'state', 'update-reminder-preferences.json'),
+      join(claudeRoot, 'update-reminder-preferences.json'),
       JSON.stringify({ schemaVersion: 1, enabled: false }),
     )
-    const child = run(['--all', '--json', '--platform', 'claude'])
+    const child = run(['--all', '--json', '--platform', 'claude'], {
+      HARNESSED_ROOT_OVERRIDE: claudeRoot,
+    })
     expect(child.status).toBe(0)
     expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false)
     expect(
-      JSON.parse(await readFile(join(home, 'state', 'update-reminder-preferences.json'), 'utf8'))
+      JSON.parse(await readFile(join(claudeRoot, 'update-reminder-preferences.json'), 'utf8'))
         .enabled,
     ).toBe(false)
     expect(existsSync(join(home, '.claude', 'skills', 'harnessed-update', 'SKILL.md'))).toBe(true)
@@ -610,5 +622,48 @@ console.log(JSON.stringify({ packageName: '@opengsd/gsd-core', version: require(
     } finally {
       await acquired.lock.release()
     }
+  })
+
+  // Phase 93 Finding 7 — `harnessed update` writes under the install context's
+  // state root and the host home, never under HARNESSED_ROOT_OVERRIDE. An
+  // override that names another root refuses the update before the lock, in the
+  // JSON entry and in the human one. The read-only modes still run.
+  const otherRoot = () => join(home, 'state')
+  const refusal = () =>
+    `harnessed update refuses to run: HARNESSED_ROOT_OVERRIDE is set to ${otherRoot()}, which is not the state root of this install (${join(home, '.codex', 'harnessed')}). The update replaces harnessed, writes its backups under that state root and refreshes the workflow skills and hooks in the host home; none of that follows HARNESSED_ROOT_OVERRIDE. Unset HARNESSED_ROOT_OVERRIDE to update that install. To rehearse an update, point HOME, USERPROFILE and CLAUDE_CONFIG_DIR (or CODEX_HOME) at a scratch directory instead.`
+
+  it('an override that names another state root refuses update --json before any fixture call', async () => {
+    const child = run(['--json'], { HARNESSED_ROOT_OVERRIDE: otherRoot() })
+    expect(child.status).toBe(1)
+    expect(child.result.status).toBe('failed')
+    expect(child.result.error).toMatchObject({ kind: 'fatal', message: refusal() })
+    expect(await recordedCalls()).toEqual([])
+  })
+
+  it('an override that names another state root refuses update with exit 1 and the message on stderr', async () => {
+    const child = spawnSync(process.execPath, [cli, 'update'], {
+      cwd: home,
+      env: { ...env, HARNESSED_ROOT_OVERRIDE: otherRoot() },
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+    })
+    expect(child.error).toBeUndefined()
+    expect(child.signal).toBeNull()
+    expect(child.status).toBe(1)
+    expect(child.stdout).toBe('')
+    expect(child.stderr).toContain(`[harnessed] ${refusal()}`)
+    expect(await recordedCalls()).toEqual([])
+  })
+
+  it('an override that names another state root does not refuse update --dry-run --json', async () => {
+    const child = run(['--dry-run', '--json'], {
+      HARNESSED_ROOT_OVERRIDE: otherRoot(),
+      UPDATE_FIXTURE_VERSION: '99.0.0',
+    })
+    expect(child.status).toBe(0)
+    expect(child.result.status).toBe('planned')
+    expect(child.result.error).toBeNull()
+    expect((await recordedCalls()).map((call) => call.kind)).toEqual(['query'])
   })
 })

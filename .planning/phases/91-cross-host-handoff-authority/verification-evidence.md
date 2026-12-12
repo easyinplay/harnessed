@@ -70,6 +70,7 @@ The maintainer asked for this after the delivery above. The RED and GREEN record
 | Every test file with `checkpoint` in its path | `corepack pnpm exec vitest run checkpoint` | `Test Files 60 passed (60)`, `Tests 823 passed`, 8 skipped (831) |
 | Types | `corepack pnpm exec tsc --noEmit` | exit 0 |
 | Rebuilt CLI, isolated, no ledger | `checkpoint complete research`, then `task-code`, then `task-research` | Exit 0 each; no advisory for `research`, the advisory for the other two |
+| CI on `382f0752` | 9 of 9 | 9 of 9 success, run `48909027492` | Passed |
 
 Changed: the advisory condition in `src/cli/checkpoint.ts`, cell 14 in
 `tests/cli/checkpoint.test.ts`, and the `Unreleased` entry in `CHANGELOG.md`

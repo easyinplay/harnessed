@@ -78,7 +78,7 @@ vi.mock('../../src/cli/lib/ownedRefresh.js', () => ({
 
 import { execFileSync, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { gcCompiledArtifacts } from '../../src/cli/gc.js'
 import { installBaseProfile } from '../../src/cli/install-base.js'
 import { spawnOwnedRefresh } from '../../src/cli/lib/ownedRefresh.js'
@@ -229,6 +229,9 @@ describe('harnessed update', () => {
       return child as unknown as ReturnType<typeof spawn>
     })
     vi.stubEnv('HARNESSED_PLATFORM', 'claude')
+    // An override exported on the machine that runs the tests must not refuse
+    // the plain-update cases below; each case that needs one sets its own.
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', '')
   })
   afterEach(() => {
     setLocale('en')
@@ -283,8 +286,10 @@ describe('harnessed update', () => {
 
   it('legacy compiled GC uses the same captured root despite ambient changes during swap', async () => {
     vi.stubEnv('HARNESSED_PLATFORM', 'codex')
-    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', '/captured/state')
     const capturedStateRoot = join(homedir(), '.codex', 'harnessed')
+    // The starting value must name the captured root: another root refuses the
+    // update before the swap. Only the mid-swap value below differs.
+    vi.stubEnv('HARNESSED_ROOT_OVERRIDE', capturedStateRoot)
     vi.mocked(isCompiledRuntime).mockReturnValue(true)
     vi.mocked(runBinarySelfUpdate).mockImplementationOnce(async () => {
       vi.stubEnv('HARNESSED_PLATFORM', 'claude')
@@ -835,5 +840,134 @@ describe('harnessed update', () => {
       expect(runBinarySelfUpdate).not.toHaveBeenCalled()
       expect(runBinaryRollback).not.toHaveBeenCalled()
     })
+  })
+
+  // Phase 93 Finding 7 — HARNESSED_ROOT_OVERRIDE moves the CLI state root but
+  // never the install context (captureHostInstallContext ignores it on purpose),
+  // so an update that ran with it set to another root swapped the binary and
+  // wrote backups, gc and the owned refresh under the real home (2026-12-11
+  // rehearsal). Every write-capable `update` refuses before it takes the lock;
+  // the read-only flags still run.
+  describe('state root override', () => {
+    const stateRoot = join(homedir(), '.claude', 'harnessed')
+    const otherRoot = '/other/root/state'
+    const refusal = (override: string) =>
+      `harnessed update refuses to run: HARNESSED_ROOT_OVERRIDE is set to ${override}, which is not the state root of this install (${stateRoot}). The update replaces harnessed, writes its backups under that state root and refreshes the workflow skills and hooks in the host home; none of that follows HARNESSED_ROOT_OVERRIDE. Unset HARNESSED_ROOT_OVERRIDE to update that install. To rehearse an update, point HOME, USERPROFILE and CLAUDE_CONFIG_DIR (or CODEX_HOME) at a scratch directory instead.`
+    const current = { status: 'current', version: pkg.version } as const
+
+    it('compiled update refuses another root before the engine, refresh or gc runs', async () => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(isCompiledRuntime).mockReturnValue(true)
+      vi.mocked(runBinarySelfUpdate).mockResolvedValue({
+        status: 'updated',
+        from: '5.0.4',
+        to: '5.0.5',
+        bakPath: '/fixture/harnessed.bak',
+        bakRemoved: true,
+        backupDir: '/fixture/bin-backup/5.0.4',
+      })
+      const result = await runCli(['update'])
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain(`[harnessed] ${refusal(otherRoot)}`)
+      expect(runBinarySelfUpdate).not.toHaveBeenCalled()
+      expect(runBinaryRollback).not.toHaveBeenCalled()
+      expect(spawnOwnedRefresh).not.toHaveBeenCalled()
+      expect(gcCompiledArtifacts).not.toHaveBeenCalled()
+    })
+
+    it('npm update refuses another root before any version query or install', async () => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(fetchLatestNpmVersion).mockResolvedValue('99.0.0')
+      const result = await runCli(['update'])
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain(`[harnessed] ${refusal(otherRoot)}`)
+      expect(fetchLatestNpmVersion).not.toHaveBeenCalled()
+      expect(execFileSync).not.toHaveBeenCalled()
+    })
+
+    // On the npm channel `--rollback` already exits 1 without touching
+    // runBinaryRollback, so only the compiled channel can show the refusal.
+    it('compiled rollback refuses another root before the rollback engine runs', async () => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(isCompiledRuntime).mockReturnValue(true)
+      vi.mocked(runBinaryRollback).mockResolvedValue({
+        status: 'rolled-back',
+        from: '5.0.5',
+        to: '5.0.4',
+        backupUsed: '/fixture/bin-backup/5.0.4/harnessed',
+      })
+      const result = await runCli(['update', '--rollback'])
+      expect(result.stderr).toContain(`[harnessed] ${refusal(otherRoot)}`)
+      expect(result.code).toBe(1)
+      expect(runBinaryRollback).not.toHaveBeenCalled()
+    })
+
+    it('compiled --dry-run still runs with another root', async () => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(isCompiledRuntime).mockReturnValue(true)
+      vi.mocked(runBinarySelfUpdate).mockResolvedValue({
+        status: 'dry-run',
+        steps: ['fixture: would replace the binary'],
+      })
+      const result = await runCli(['update', '--dry-run'])
+      expect(result.code).toBe(0)
+      expect(result.stdout).toContain('fixture: would replace the binary')
+      expect(result.stderr).not.toContain('harnessed update refuses to run')
+    })
+
+    it('compiled --check still runs with another root', async () => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(isCompiledRuntime).mockReturnValue(true)
+      vi.mocked(runBinarySelfUpdate).mockResolvedValue({
+        status: 'checked',
+        installed: '5.0.4',
+        latest: '5.0.5',
+        cmp: 'behind',
+      })
+      const result = await runCli(['update', '--check'])
+      expect(result.code).toBe(0)
+      expect(result.stdout).toContain('5.0.5')
+      expect(result.stderr).not.toContain('harnessed update refuses to run')
+    })
+
+    it.each([
+      ['--dry-run', 'npm i -g harnessed@latest'],
+      ['--check', '99.0.0'],
+    ])('npm %s still runs with another root', async (flag, expected) => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', otherRoot)
+      vi.mocked(fetchLatestNpmVersion).mockResolvedValue('99.0.0')
+      const result = await runCli(['update', flag])
+      expect(result.code).toBe(0)
+      expect(result.stdout).toContain(expected)
+      expect(execFileSync).not.toHaveBeenCalled()
+      expect(result.stderr).not.toContain('harnessed update refuses to run')
+    })
+
+    it.each<[string, (root: string) => string]>([
+      ['the same string', (root) => root],
+      ['a trailing path separator', (root) => `${root}${sep}`],
+    ])('compiled update proceeds when the override is the state root with %s', async (_label, spell) => {
+      vi.stubEnv('HARNESSED_ROOT_OVERRIDE', spell(stateRoot))
+      vi.mocked(isCompiledRuntime).mockReturnValue(true)
+      vi.mocked(runBinarySelfUpdate).mockResolvedValue(current)
+      const result = await runCli(['update'])
+      expect(result.code).toBe(0)
+      expect(result.stderr).not.toContain('harnessed update refuses to run')
+      expect(runBinarySelfUpdate).toHaveBeenCalledTimes(1)
+    })
+
+    // A `C:/` path does not resolve equal to the state root outside win32.
+    it.runIf(process.platform === 'win32')(
+      'compiled update proceeds when the override is the state root spelled with forward slashes',
+      async () => {
+        vi.stubEnv('HARNESSED_ROOT_OVERRIDE', stateRoot.split(sep).join('/'))
+        vi.mocked(isCompiledRuntime).mockReturnValue(true)
+        vi.mocked(runBinarySelfUpdate).mockResolvedValue(current)
+        const result = await runCli(['update'])
+        expect(result.code).toBe(0)
+        expect(result.stderr).not.toContain('harnessed update refuses to run')
+        expect(runBinarySelfUpdate).toHaveBeenCalledTimes(1)
+      },
+    )
   })
 })

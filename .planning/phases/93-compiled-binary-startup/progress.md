@@ -5,6 +5,7 @@
 ### Current Status
 
 - Phase 5: CI on the pin commit `904d985b` and on the D1 to D3 fix `4064268d` passed 9 of 9 jobs each. The bytecode flag is enabled and its CI run `48906225364` on `027eadfa` passed 9 of 9 jobs, with the update and installer rehearsals on a bytecode binary. The timing on a released Windows binary waits for the next release.
+- Finding 7: `harnessed update` now refuses while `HARNESSED_ROOT_OVERRIDE` names another state root. RED and GREEN are recorded in [tdd-evidence.md](tdd-evidence.md). The CHANGELOG entry, the note in `docs/host-contract.md` and this record are delivered. The fix is not in a release: the installed 5.1.1 still runs the update with the override set.
 - Release 5.1.1: published to npm and GitHub. See "Release status" below.
 
 ### Actions Taken
@@ -29,6 +30,9 @@
 - Committed the bytecode flag (`027eadfa`) and pushed it. CI run `48906225364` passed 9 of 9 jobs on the first attempt. The Windows binary smoke built the bytecode binary, ran the real swap and reported `update-rehearsal ✅ harnessed-windows-x64.exe v5.1.1 (dry-run clean + swap + rollback net)`. The Windows installer rehearsal reported `installer-smoke OK windows v5.1.1`. Only the job conclusions were checked for Ubuntu and macOS.
 
 - The same maintainer request named a third item, the `no active workflow` advisory on a standalone `research` completion. It is done and recorded under Phase 91, not here.
+- Finding 7, RED and GREEN, 2026-12-12, as a managed `/task` chain (ledger `388ff4cb6ffdb444`). Following the override was ruled out first: `captureHostInstallContext` ignores it on purpose, tests lock that, and skills and hooks live in the host home. The clarify step found no blocking question and three corrections to the test plan, all adopted. Two `--platform claude` cases of the process file need the Claude root as their override. `tests/cli/update-json.test.ts` needs a version probe mock, or its new cases query the real registry. The `--rollback` refusal can only be shown on the compiled channel. The test subagent stopped on an API quota error after one file, so the main session wrote the other three, the RED record, the implementation and the GREEN record. RED on the unchanged source: `Tests 5 failed | 137 passed (142)` in the three unit files and `Tests 2 failed | 40 passed (42)` in the process file, seven assertion failures. GREEN: a new `src/cli/lib/updateRootOverride.ts`, one check in `withLegacyUpdateLock` and one in `executeUpdate`, `Tests 151 passed (151)` and `Tests 42 passed (42)`.
+- Isolated check of the rebuilt CLI under a scratch home with a fake npm first on `PATH`. Under another root, `update`, `update --json`, `update --rollback` and `update --all --json` exit 1 with the refusal and write nothing; `--dry-run` and `--check` still run. With the install's own root or no override, the update passes the check and stops at the version query. Four files under the real `~/.claude` kept their SHA-256 across the eight runs.
+- Delivered Finding 7 on 2026-12-12: the `## [Unreleased]` entry in `CHANGELOG.md`, a note in `docs/host-contract.md` section 1.1, Finding 7 marked as fixed in `findings.md`, and the decision row in `task_plan.md`. Fresh checks before the delivery: `corepack pnpm build` exit 0, the four test files `Tests 193 passed (193)`, the full suite `Tests 6035 passed`, 51 skipped, 1 todo (6087) on the first run, Biome with no fixes, the ten gate scripts exit 0 and `git diff --check` exit 0. The rebuilt CLI under another root also ran `update --migration-report` to exit 0 without the refusal, with and without `--platform claude`, and wrote nothing.
 
 ### Release status: 5.1.1
 
@@ -68,6 +72,17 @@
 | CI on `027eadfa` (bytecode binary) | 9 of 9 | 9 of 9 success, run `48906225364`, first attempt | Passed |
 | Bytecode binary, CI update rehearsal, Windows | swap and rollback net reported | `update-rehearsal ✅ harnessed-windows-x64.exe v5.1.1 (dry-run clean + swap + rollback net)` | Passed |
 | Bytecode binary, CI installer rehearsal, Windows | `installer-smoke OK` | `installer-smoke OK windows v5.1.1` | Passed |
+| Finding 7, three unit files, RED on the unchanged source | assertion failures | `Tests 5 failed`, 137 passed (142) | Passed |
+| Finding 7, process file, RED on the unchanged source | assertion failures | `Tests 2 failed`, 40 passed (42) | Passed |
+| Finding 7, three unit files, GREEN | all pass | `Tests 151 passed (151)` | Passed |
+| Finding 7, process file, GREEN | all pass | `Tests 42 passed (42)` | Passed |
+| Full suite with the Finding 7 change | all pass | first run: 1 `EPERM` rename in `tests/unit/installers-gstack-lease.test.ts`, 6034 passed; that file alone: 22 passed, 1 skipped; second run: `Tests 6035 passed`, 51 skipped, 1 todo (6087) | Passed after a rerun |
+| Rebuilt CLI under another root | `update` refuses | exit 1 and the refusal for `update`, `update --json`, `update --rollback`, `update --all --json`; no write | Passed |
+| Rebuilt CLI under another root, read-only modes | not refused | `update --dry-run` and `update --check` exit 0 | Passed |
+| Rebuilt CLI with the install's own root, and with no override | not refused | passed the check and stopped at the fake npm | Passed |
+| Finding 7, four test files before the delivery | all pass | `Tests 193 passed (193)` | Passed |
+| Full suite before the delivery | all pass | `Tests 6035 passed`, 51 skipped, 1 todo (6087), first run | Passed |
+| Rebuilt CLI under another root, `--migration-report` | not refused | exit 0 without the refusal, with and without `--platform claude`; no write, npm not called | Passed |
 
 ### Errors
 

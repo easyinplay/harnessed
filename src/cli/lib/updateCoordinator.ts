@@ -30,6 +30,7 @@ import {
   type UpdateMode,
   type UpdateResult,
 } from './updateResult.js'
+import { rootOverrideRefusal } from './updateRootOverride.js'
 
 export interface UpdateOptions {
   all?: boolean
@@ -636,6 +637,12 @@ export async function executeUpdate(options: UpdateOptions): Promise<UpdateResul
       },
     }
     if (options.check || options.dryRun) return runUpdateCoordinator(options, dependencies)
+    // Phase 93 Finding 7 — the update writes under the install context and never
+    // under HARNESSED_ROOT_OVERRIDE, so it refuses while the two roots disagree.
+    // Placed after the read-only returns and before the lock: a refused run
+    // takes no lock and spawns no child.
+    const refusal = rootOverrideRefusal(context)
+    if (refusal) return updateFailureResult(refusal, 'fatal', options)
     const locked = await withUpdateLock(
       { stateRoot: context.platform.stateRoot, target: target.target },
       async (lock) => {

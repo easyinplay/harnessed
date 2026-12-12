@@ -43,6 +43,13 @@
 - pin 仍从各宿主自己的 stateRoot 读,**不**从 override 目录读(`platform.ts:197`)。
 - config 类 resolver(`getSettingsPath` / `getSkillsDir` / `getCommandsDir` / `getPluginsRegistry` /
   `getMcpConfigPath`,`platform.ts:237-263`)与它正交 —— override 只搬 stateRoot,不影响这五个。
+- **`harnessed update` 不跟随 override,也不在 override 指向别的 state root 时照常运行**(Phase 93 Finding 7)。
+  `HARNESSED_ROOT_OVERRIDE` 非空且 `path.resolve` 之后不等于安装上下文的 `stateRoot`(1.2 的
+  `captureHostInstallContext()`)时,命令在取更新锁之前拒绝并退出 1;`--check`、`--dry-run`、
+  `--migration-report` 不受影响。二进制替换、`bin-backup`、gc 与 owned refresh 都按上下文根和宿主 home
+  写入。要演练更新,把 `HOME` / `USERPROFILE` 与 `CLAUDE_CONFIG_DIR`(或 `CODEX_HOME`)指到临时目录。
+  后台 auto-update worker 与往宿主 home 安装的命令(`harnessed setup`、`harnessed install`、
+  `harnessed rollback`)不在其内:它们同样不跟随 override。
 
 ---
 

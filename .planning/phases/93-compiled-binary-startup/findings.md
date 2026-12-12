@@ -163,7 +163,9 @@ Found while running the last two checks above on the developer machine.
 - With the override set, the real swap still wrote into the real home: `bin-backup/<version>/` (`src/cli/lib/selfUpdateBinary.ts`, `realSelfUpdateDeps`), the asset and bank gc (`src/cli/gc.ts`; every file of the real `assets/5.1.0` carries the 23:47:28 timestamp of the installed binary's next run, so the gc had removed it and the binary unpacked it again), and the owned refresh handed to the new binary (`src/cli/lib/ownedRefresh.ts`), which rewrote the 34 workflow skills under `~/.claude/skills`, `skill-hashes.json`, `state.json` and added a `SessionStart` hook to `~/.claude/settings.json` that pointed at the scratch binary.
 - Only `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR` and `LOCALAPPDATA` isolate that step, because the context is derived from the home directory. `scripts/runtime-channel-smoke.mjs` does this in its fixture; the CI step relies on a clean runner.
 - The CI step now carries a comment that says so. Restoring the machine used the tool's own backups: `backups/<timestamp>-update/` holds the skill dirs from before the overwrite, and the settings backup under `backups/<timestamp>/HOME/.claude/settings.json` is a change record whose `changes[0].value` is the previous `hooks.SessionStart` array.
-- Not fixed: `harnessed update` should take its state root from the same derivation as the rest of the CLI, or refuse to run with the override set.
+- Fixed on 2026-12-12: `harnessed update` refuses to run when the override names another state root, and exits 1 before it takes the update lock or writes anything. `--check`, `--dry-run` and `--migration-report` still run, and so does an update whose override names the install's own state root. Following the override was ruled out: `captureHostInstallContext()` ignores it on purpose, tests lock that, and the workflow skills and hooks live in the host home. `rootOverrideRefusal()` in `src/cli/lib/updateRootOverride.ts` holds the check; `withLegacyUpdateLock` and `executeUpdate` call it. RED, GREEN and the runs of the rebuilt CLI under a scratch home are in [tdd-evidence.md](tdd-evidence.md).
+- Not covered by the fix: the background reminder worker, and the commands that install into the host home (`harnessed setup`, `harnessed install`, `harnessed rollback`). They take the same install context and do not follow the override either.
+- The fix is not in a release. The installed 5.1.1 behaves as the bullets above describe until the next release.
 
 ## Not verified
 
@@ -172,3 +174,4 @@ Found while running the last two checks above on the developer machine.
 - The Ubuntu and macOS logs of run `48906225364`. Only the job conclusions were checked for those two; the Windows logs were read.
 - The npm channel beyond one profile run (Finding 6). No fix was tried there.
 - A Bun 1.4.5 binary on live Claude Code or Codex hosts.
+- The Finding 7 refusal on a compiled binary. The compiled channel was exercised through the mocked engine of `tests/cli/update.test.ts`, and the refusal itself on the rebuilt `node dist/cli.mjs`. The CI binary smoke does not set the override.
