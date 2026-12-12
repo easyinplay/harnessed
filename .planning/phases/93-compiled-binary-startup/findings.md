@@ -152,7 +152,7 @@ Local checks on the bytecode binary. Each ran under one scratch directory that a
 | `update --dry-run` | preview with the sha256 step, no writes | preview only |
 | `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true`, three channels |
 
-The real swap was not run (Finding 7). The CI update and installer rehearsals on a bytecode binary are the open check for this decision; `task_plan.md` carries it.
+The real swap was not run on the developer machine (Finding 7). CI covers it: run `48906225364` on `027eadfa` passed 9 of 9 jobs on the first attempt. The Windows binary smoke built the bytecode binary (124 MB as the build script reports it) and ran the real swap, which reported `update-rehearsal ✅ harnessed-windows-x64.exe v5.1.1 (dry-run clean + swap + rollback net)` and kept `bin-backup/5.1.1`. The Windows installer rehearsal reported `installer-smoke OK windows v5.1.1`. The Ubuntu and macOS jobs of the same run succeeded too; their logs were not read line by line.
 
 ## Finding 7: the update swap rehearsal cannot be isolated with `HARNESSED_ROOT_OVERRIDE`
 
@@ -167,8 +167,8 @@ Found while running the last two checks above on the developer machine.
 
 ## Not verified
 
-- A Bun 1.4.5 binary on a machine other than a CI runner. CI run `48821775304` on `904d985b` built it on Ubuntu, macOS and Windows with Bun 1.4.5 and passed the binary smoke, the installer smoke and the runtime channel smoke on each (9 of 9 jobs on attempt 2; the first attempt lost two Windows jobs to a fixture cleanup `EBUSY` and a `powershell.exe` timeout, and a rerun passed).
+- A Bun 1.4.5 binary on a machine other than a CI runner and this one. CI run `48821775304` on `904d985b` built it on Ubuntu, macOS and Windows with Bun 1.4.5 and passed the binary smoke, the installer smoke and the runtime channel smoke on each (9 of 9 jobs on attempt 2; the first attempt lost two Windows jobs to a fixture cleanup `EBUSY` and a `powershell.exe` timeout, and a rerun passed). Run `48906225364` on `027eadfa` did the same for the bytecode binary, 9 of 9 jobs on the first attempt.
 - Startup time of a CI-built Bun 1.4.5 binary. The numbers above come from local builds of the same source and flags.
-- The update rehearsal and installer rehearsal in CI against a bytecode binary.
+- The Ubuntu and macOS logs of run `48906225364`. Only the job conclusions were checked for those two; the Windows logs were read.
 - The npm channel beyond one profile run (Finding 6). No fix was tried there.
 - A Bun 1.4.5 binary on live Claude Code or Codex hosts.

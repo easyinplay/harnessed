@@ -4,7 +4,7 @@
 
 ### Current Status
 
-- Phase 5: CI on the pin commit `904d985b` and on the D1 to D3 fix `4064268d` passed 9 of 9 jobs each. The bytecode flag is enabled and its CI run is the open check. The timing on a released Windows binary waits for the next release.
+- Phase 5: CI on the pin commit `904d985b` and on the D1 to D3 fix `4064268d` passed 9 of 9 jobs each. The bytecode flag is enabled and its CI run `48906225364` on `027eadfa` passed 9 of 9 jobs, with the update and installer rehearsals on a bytecode binary. The timing on a released Windows binary waits for the next release.
 - Release 5.1.1: published to npm and GitHub. See "Release status" below.
 
 ### Actions Taken
@@ -25,6 +25,10 @@
 - Pushed the Bun 1.4.5 pin (`6b16f8e5`) and the Phase 93 records (`904d985b`) to main. CI run `48821775304` failed two Windows jobs on its first attempt: `runtime-channel-smoke.mjs` could not remove `tools\node.exe` of its `node-npm` fixture (`EBUSY`), and `installer-oneliner-setup-shadow.test.ts` hit `spawnSync powershell.exe ETIMEDOUT`. The Bun build step and the other 457 test files passed. A rerun of the failed jobs passed 9 of 9, so both failures were runner transients and no code changed.
 - Not restored: `version` and `rendered_at` of the 34 ledger entries and the `update-reminder` `installedAt` in `state.json`, which now carry the rehearsal's timestamp. Asset versions other than 5.1.0 that the gc removed are derived data and are unpacked again by the binary that owns them.
 - Enabled `--format esm --bytecode` in `scripts/build-binary.mjs` on 2026-12-12, as the maintainer asked. Built the `4064268d` working tree with Bun 1.4.5 twice, with and without the two flags, and timed `--version` over 15 interleaved rounds: 43.6 ms against 103.9 ms (medians), 129,832,960 against 119,571,968 bytes. The local checks on the bytecode binary ran under a scratch directory that held the state root, the home, the config dir, `APPDATA`, `LOCALAPPDATA` and `TEMP`; the real swap was not run. `--version`, 34 workflows, the idempotent second run, `update --dry-run` and `scripts/runtime-channel-smoke.mjs` (three channels) passed, and four files under the real `~/.claude` kept their SHA-256.
+
+- Committed the bytecode flag (`027eadfa`) and pushed it. CI run `48906225364` passed 9 of 9 jobs on the first attempt. The Windows binary smoke built the bytecode binary, ran the real swap and reported `update-rehearsal ✅ harnessed-windows-x64.exe v5.1.1 (dry-run clean + swap + rollback net)`. The Windows installer rehearsal reported `installer-smoke OK windows v5.1.1`. Only the job conclusions were checked for Ubuntu and macOS.
+
+- The same maintainer request named a third item, the `no active workflow` advisory on a standalone `research` completion. It is done and recorded under Phase 91, not here.
 
 ### Release status: 5.1.1
 
@@ -61,6 +65,9 @@
 | Bytecode build, `update --dry-run` | preview only | preview only | Passed |
 | Bytecode build, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true`, three channels | Passed |
 | Same-source timing, `--version`, 15 interleaved rounds | bytecode faster | 43.6 ms against 103.9 ms (medians) | Passed |
+| CI on `027eadfa` (bytecode binary) | 9 of 9 | 9 of 9 success, run `48906225364`, first attempt | Passed |
+| Bytecode binary, CI update rehearsal, Windows | swap and rollback net reported | `update-rehearsal ✅ harnessed-windows-x64.exe v5.1.1 (dry-run clean + swap + rollback net)` | Passed |
+| Bytecode binary, CI installer rehearsal, Windows | `installer-smoke OK` | `installer-smoke OK windows v5.1.1` | Passed |
 
 ### Errors
 
