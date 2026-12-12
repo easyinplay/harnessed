@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The compiled binaries now build with Bun 1.4.5 instead of Bun 1.3.14, in the release workflow and in the binary and installer smoke jobs. The build flags are unchanged. In a controlled same-source Windows x64 measurement (median of 15 interleaved runs) `harnessed --version` took 95.1 ms instead of 149.0 ms, and the binary grew from 102.9 MB to 119.6 MB.
+- The compiled binaries now build with Bun 1.4.5 instead of Bun 1.3.14 and with `--format esm --bytecode`, in the release workflow and in the binary and installer smoke jobs. A start no longer parses the bundle. In controlled same-source Windows x64 measurements (median of 15 interleaved runs each) `harnessed --version` took 95.1 ms instead of 149.0 ms on Bun 1.4.5 alone, and 43.6 ms instead of 103.9 ms with the bytecode on top, with the binary growing from 102.9 MB to 119.6 MB and then to 129.8 MB.
 
 ### Fixed
 

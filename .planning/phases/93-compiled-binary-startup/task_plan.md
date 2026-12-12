@@ -6,9 +6,9 @@ Find where the standalone binary spends its startup time, then cut it without a 
 
 ## Next Step
 
-1. After the next release that carries the pin, repeat the local timing on the released Windows binary.
-2. The maintainer decides whether to enable `--format esm --bytecode` as well (56 ms more, 10.2 MB more; see `findings.md`).
-3. Decide what to do about Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root).
+1. CI on the bytecode commit: the update and installer rehearsals on a bytecode binary on all three systems.
+2. Fix Finding 7 (`harnessed update` ignores `HARNESSED_ROOT_OVERRIDE` for its state root). The maintainer asked for the fix on 2026-12-12.
+3. After the next release that carries the pin and the flag, repeat the local timing on the released Windows binary.
 
 ## Current Phase
 
@@ -30,18 +30,22 @@ Phase 5 (verify and ship)
 
 ### Phase 3: Decide size against speed
 - [x] Record the options with their measured startup time and binary size.
-- [x] Maintainer ruling: upgrade Bun to the latest version. The build flags were not named and stay as they are.
-- **Status:** complete (Bun 1.4.5; `--bytecode` remains open)
+- [x] Maintainer ruling: upgrade Bun to the latest version (2026-12-11). The build flags were not named in that request.
+- [x] Maintainer ruling: enable `--format esm --bytecode` as well (2026-12-12).
+- **Status:** complete (Bun 1.4.5 and `--bytecode`)
 
 ### Phase 4: Implement
 - [x] Move the three Bun version pins to 1.4.5 (`.github/workflows/ci.yml`, `.github/workflows/publish.yml`).
-- [x] No change to the flags in `scripts/build-binary.mjs`; that follows only if `--bytecode` is approved.
-- [x] Add a `CHANGELOG.md` entry under `## [Unreleased]` with the measured numbers.
+- [x] Bun step: no change to the flags in `scripts/build-binary.mjs`, because they were not named in that request.
+- [x] Bytecode step: `scripts/build-binary.mjs` builds with `--format esm --bytecode` (2026-12-12).
+- [x] `CHANGELOG.md` entry under `## [Unreleased]` with the measured numbers of both steps.
 - **Status:** complete
 
 ### Phase 5: Verify and ship
 - [x] Local checks on the official-script Bun 1.4.5 build: version, 34 workflows, idempotent unpack, `update --dry-run`, the swap itself, runtime channel smoke.
 - [x] Binary smoke, installer smoke and runtime channel smoke green on all three CI systems (run `48821775304` on `904d985b`, 9 of 9 jobs on attempt 2).
+- [x] Local checks on the bytecode build under a scratch home: version, 34 workflows, idempotent unpack, `update --dry-run`, runtime channel smoke.
+- [ ] CI update and installer rehearsals green on a bytecode binary.
 - [ ] Local timing repeated on a CI-built Windows binary (after the next release).
 - **Status:** in progress
 
@@ -50,8 +54,8 @@ Phase 5 (verify and ship)
 | Decision | Rationale |
 |---|---|
 | Measure before changing code | The house rule from Phase 51 and Phase 54. The first hypothesis was wrong and the measurements replaced it. |
-| Bun 1.4.5 with the current flags | The maintainer asked for the Bun upgrade on 2026-12-11. 54 ms saved for 16.8 MB more, with no change to the build script. |
-| No `--bytecode` in this step | It was not named in the request. It needs `--format esm`, costs 10.2 MB more and has not run through the CI update and installer rehearsals. |
+| Bun 1.4.5 with the current flags | The maintainer asked for the Bun upgrade on 2026-12-11. 54 ms saved for 16.8 MB more, with no change to the build script at that step. |
+| `--format esm --bytecode`, approved on 2026-12-12 | The maintainer named it after the Bun upgrade. In the same-source measurement it saves 60 ms for 10.3 MB more. It needs the ESM format because the compiled entry uses top-level await. |
 | No `--splitting` | It is free in size but saves less than `--bytecode`, and adds nothing on top of it. |
 | No lazy command registration in `src/cli.ts` | With bytecode the whole registration costs 1.3 ms and the unused imports about 5 ms. Not worth a refactor of the entry. |
 | No native helper for hooks | The standalone floor is about 12 ms. The remaining time is harnessed's own work, not the runtime. |

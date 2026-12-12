@@ -130,6 +130,30 @@ Binary built with the official script on Bun 1.4.5 from the 5.1.1 source: 119,56
 | `update` with a local source dir | working binary after the swap | exit 0, reported `updated 5.1.1 → 5.1.1`; the post-swap `--version` check was not reached |
 | `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true` |
 
+## Decision: enable `--format esm --bytecode`
+
+On 2026-12-12 the maintainer approved the bytecode flag. `scripts/build-binary.mjs` now builds with `--compile --minify --format esm --bytecode`. The ESM format is required: without a format Bun writes CommonJS bytecode, and `src/compile/entry.ts` uses top-level await.
+
+Binary built with the official script on Bun 1.4.5 from the working tree at `4064268d`, against the same source built without the two flags. The machine was busy with other sessions, so the absolute times are higher than in Finding 3 and the saving is of the same order.
+
+| Build, same source | `--version`, median of 15 interleaved runs | Minimum | Binary size |
+|---|---|---|---|
+| `--compile --minify` | 103.9 ms | 85.7 ms | 119,571,968 bytes |
+| `--compile --minify --format esm --bytecode` | 43.6 ms | 40.4 ms | 129,832,960 bytes |
+
+Local checks on the bytecode binary. Each ran under one scratch directory that also held the home, the config dir, `APPDATA`, `LOCALAPPDATA` and `TEMP`, and four files under the real `~/.claude` kept their SHA-256.
+
+| Check | Expected | Actual |
+|---|---|---|
+| `--version` | `5.1.1` | `5.1.1` |
+| `setup --dry-run` workflow lines | 34 | 34 |
+| Second `--version` run | no unpack line | no unpack line |
+| State root after these runs | `assets` and `update-check.json` only | the same |
+| `update --dry-run` | preview with the sha256 step, no writes | preview only |
+| `scripts/runtime-channel-smoke.mjs` | exit 0, `ok: true` | exit 0, `ok: true`, three channels |
+
+The real swap was not run (Finding 7). The CI update and installer rehearsals on a bytecode binary are the open check for this decision; `task_plan.md` carries it.
+
 ## Finding 7: the update swap rehearsal cannot be isolated with `HARNESSED_ROOT_OVERRIDE`
 
 Found while running the last two checks above on the developer machine.

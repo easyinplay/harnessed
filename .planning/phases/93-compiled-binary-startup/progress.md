@@ -4,7 +4,7 @@
 
 ### Current Status
 
-- Phase 5: the local checks on the Bun 1.4.5 build passed and CI on the pin commit `904d985b` passed 9 of 9 jobs. The timing on a released Windows binary waits for the next release.
+- Phase 5: CI on the pin commit `904d985b` and on the D1 to D3 fix `4064268d` passed 9 of 9 jobs each. The bytecode flag is enabled and its CI run is the open check. The timing on a released Windows binary waits for the next release.
 - Release 5.1.1: published to npm and GitHub. See "Release status" below.
 
 ### Actions Taken
@@ -24,6 +24,7 @@
 - Added a comment to the CI update rehearsal step that it is for clean runners only.
 - Pushed the Bun 1.4.5 pin (`6b16f8e5`) and the Phase 93 records (`904d985b`) to main. CI run `48821775304` failed two Windows jobs on its first attempt: `runtime-channel-smoke.mjs` could not remove `tools\node.exe` of its `node-npm` fixture (`EBUSY`), and `installer-oneliner-setup-shadow.test.ts` hit `spawnSync powershell.exe ETIMEDOUT`. The Bun build step and the other 457 test files passed. A rerun of the failed jobs passed 9 of 9, so both failures were runner transients and no code changed.
 - Not restored: `version` and `rendered_at` of the 34 ledger entries and the `update-reminder` `installedAt` in `state.json`, which now carry the rehearsal's timestamp. Asset versions other than 5.1.0 that the gc removed are derived data and are unpacked again by the binary that owns them.
+- Enabled `--format esm --bytecode` in `scripts/build-binary.mjs` on 2026-12-12, as the maintainer asked. Built the `4064268d` working tree with Bun 1.4.5 twice, with and without the two flags, and timed `--version` over 15 interleaved rounds: 43.6 ms against 103.9 ms (medians), 129,832,960 against 119,571,968 bytes. The local checks on the bytecode binary ran under a scratch directory that held the state root, the home, the config dir, `APPDATA`, `LOCALAPPDATA` and `TEMP`; the real swap was not run. `--version`, 34 workflows, the idempotent second run, `update --dry-run` and `scripts/runtime-channel-smoke.mjs` (three channels) passed, and four files under the real `~/.claude` kept their SHA-256.
 
 ### Release status: 5.1.1
 
@@ -53,6 +54,13 @@
 | Bun 1.4.5, current flags, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true` | Passed |
 | Installed 5.1.0 `harnessed doctor` after the restoration | 34 stale skills, no orphaned hooks | 34 stale skills, no orphaned hooks | Passed |
 | CI on `904d985b` with Bun 1.4.5 | 9 of 9 | attempt 1 failed 2 Windows jobs; attempt 2, 9 of 9 success | Passed after a rerun of the failed jobs |
+| CI on `4064268d` (D1 to D3) | 9 of 9 | 9 of 9 success, run `48844833749` | Passed |
+| Bytecode build, `--version` | `5.1.1` | `5.1.1` | Passed |
+| Bytecode build, `setup --dry-run` | 34 workflows | 34 workflows | Passed |
+| Bytecode build, second `--version` run | no unpack line | no unpack line | Passed |
+| Bytecode build, `update --dry-run` | preview only | preview only | Passed |
+| Bytecode build, `runtime-channel-smoke.mjs` | `ok: true` | `ok: true`, three channels | Passed |
+| Same-source timing, `--version`, 15 interleaved rounds | bytecode faster | 43.6 ms against 103.9 ms (medians) | Passed |
 
 ### Errors
 

@@ -2,7 +2,8 @@
 // B2 (v4.20.0) — 单文件二进制构建管线(task_plan D3)。必须用 bun 运行:
 //   bun scripts/build-binary.mjs [--target <bun-target>] [--outfile <path>]
 // 步骤:collectAssets(仓库根资产集)→ 写 src/compile/assets-bundle.gen.json
-// (.gitignore 生成物)→ `bun build --compile src/compile/entry.ts` → dist-bin/。
+// (.gitignore 生成物)→ `bun build --compile --minify --format esm --bytecode
+// src/compile/entry.ts` → dist-bin/。
 // npm 渠道(tsup dist)零接触;本脚本 import TS 源(bun 原生转译),不依赖 dist。
 
 import { spawnSync } from 'node:child_process'
@@ -38,11 +39,18 @@ console.error(
 )
 
 // 2. bun build --compile
+// --bytecode 把解析后的模块序列化进产物,启动时跳过 bundle 解析:Phase 93 同源码
+// Windows x64 实测(15 次交错取中位),`harnessed --version` 38.7 ms 对 95.1 ms,
+// 代价 +10.2 MB。必须配 --format esm:不给 format 时 Bun 写 CommonJS 字节码,
+// 而 src/compile/entry.ts 用了顶层 await。
 mkdirSync(dirname(outfile), { recursive: true })
 const buildArgs = [
   'build',
   '--compile',
   '--minify',
+  '--format',
+  'esm',
+  '--bytecode',
   join(root, 'src', 'compile', 'entry.ts'),
   '--outfile',
   outfile,
