@@ -55,6 +55,25 @@ described the refused spellings or the encodings, so none needed an update.
 
 - Codex to Claude Code on real sessions. The isolated runs cover the Claude Code to Codex direction only.
 - A release. The fixes are on `main` under `Unreleased`; the installed 5.1.1 binary and npm package do not have them.
-- D3 keeps exit 0 by decision. The warning also prints for a standalone `research` completion, which has no ledger by design, so its last sentence reads as advice that does not apply there.
+- D3 keeps exit 0 by decision. Until 2026-12-12 the warning also printed for a standalone `research` completion, which has no ledger by design; the follow-up below withholds it there.
 - A UTF-16 result file without a byte order mark is still not recognised.
 - A handoff on the real configured roots, as in the acceptance record.
+
+## Follow-up, 2026-12-12: no advisory for a standalone `research` completion
+
+The maintainer asked for this after the delivery above. The RED and GREEN records are in the follow-up section of [tdd-evidence.md](tdd-evidence.md).
+
+| Check | Command | Result |
+|---|---|---|
+| RED, before the change | `corepack pnpm exec vitest run tests/cli/checkpoint.test.ts` | `Tests 1 failed`, 15 passed (16) |
+| GREEN | the same command | `Tests 16 passed (16)` |
+| Every test file with `checkpoint` in its path | `corepack pnpm exec vitest run checkpoint` | `Test Files 60 passed (60)`, `Tests 823 passed`, 8 skipped (831) |
+| Types | `corepack pnpm exec tsc --noEmit` | exit 0 |
+| Rebuilt CLI, isolated, no ledger | `checkpoint complete research`, then `task-code`, then `task-research` | Exit 0 each; no advisory for `research`, the advisory for the other two |
+
+Changed: the advisory condition in `src/cli/checkpoint.ts`, cell 14 in
+`tests/cli/checkpoint.test.ts`, and the `Unreleased` entry in `CHANGELOG.md`
+that introduced the advisory.
+
+Not run for this follow-up: the full suite, and a real standalone research
+through a model.

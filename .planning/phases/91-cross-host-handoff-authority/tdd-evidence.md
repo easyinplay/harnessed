@@ -423,8 +423,55 @@ The D3 warning as printed:
 - D3 keeps exit 0 on purpose. The acceptance record suggested a refusal or a
   non-zero exit; a refusal would break standalone research and ledger-free
   checkpoints, so the warning was chosen. Tightening it is a product decision.
-- The D3 warning also prints for a standalone `research` completion, which has no
-  ledger by design. Its last sentence then reads as advice that does not apply.
+- Until 2026-12-12 the D3 warning also printed for a standalone `research`
+  completion, which has no ledger by design, so its last sentence read as advice
+  that did not apply. The follow-up section at the end of this file records the
+  change.
 - A UTF-16 file without a byte order mark is still not recognised.
 - The isolated run covers the Claude Code to Codex direction only, as the
   acceptance record did.
+
+# Follow-up: the advisory and a standalone `research` completion, 2026-12-12
+
+The maintainer asked for the D3 advisory to be withheld from a standalone
+`research` completion. A research completion with no workflow record is exempt
+from the planning-sync gate because it is unattributed by design, and the
+advisory rests on the same fact. The exemption is narrow by the same contract:
+the sub must be exactly `research`. The change is one condition and one test, so
+the main session wrote both, RED first, instead of opening a managed task.
+
+## RED
+
+- Test: `cell 14 — standalone research with no workflow record: exit 0, envelope written, no advisory` in `tests/cli/checkpoint.test.ts`, written before any change under `src/`.
+- Command: `corepack pnpm exec vitest run tests/cli/checkpoint.test.ts`, on the source at `027eadfa`.
+- Result: `Tests 1 failed | 15 passed (16)`.
+- Actual failure line: `AssertionError: expected '⚠️ [harnessed] no active workflow for…' not to contain 'no active workflow'`.
+
+## GREEN
+
+- Same command, same file, after the change: `Tests 16 passed (16)`.
+- `corepack pnpm exec vitest run checkpoint`: `Test Files 60 passed (60)`, `Tests 823 passed | 8 skipped (831)`.
+- `corepack pnpm exec tsc --noEmit`: exit 0.
+- Biome `check --write` on the two changed files wrapped one line of the new test. The file passed 16 of 16 again after that.
+
+## What changed
+
+- `src/cli/checkpoint.ts`: the advisory condition in `runCheckpointComplete` is now `before === null && sub !== 'research'`.
+- `tests/cli/checkpoint.test.ts`: cell 14. With no workflow record, `research` exits 0, calls `completePhase` once, prints `checkpoint complete: research` and no advisory. `task-research` and `researcher` keep the advisory, and it names the sub.
+
+## Built CLI, isolated
+
+`corepack pnpm build`, then `node dist/cli.mjs` with the state root override, the home, the config dir, `APPDATA`, `LOCALAPPDATA` and `TEMP` inside one scratch directory, and no ledger. The scratch directory was deleted afterwards.
+
+| Command | Exit | Last stdout line | Advisory |
+|---|---|---|---|
+| `checkpoint complete research --result ...` | 0 | `[harnessed] checkpoint complete: research (evidence: none_declared)` | absent |
+| `checkpoint complete task-code --result ...` | 0 | `[harnessed] checkpoint complete: task-code (evidence: verified)` | present |
+| `checkpoint complete task-research --result ...` | 0 | `[harnessed] checkpoint complete: task-research (evidence: none_declared)` | present |
+
+Not run: a real standalone research through a model.
+
+## Limits of this record
+
+- The full suite was not rerun for this change. The file, every test file with `checkpoint` in its path, the type check and the rebuilt CLI were run.
+- The advisory still prints for every other sub without a workflow record. Whether a ledger-free `task-code` completion should stay silent is a separate decision.

@@ -389,4 +389,36 @@ describe('cli/checkpoint — start/complete/fail', () => {
     expect(completePhase).toHaveBeenCalledTimes(1)
     expect(owned.stderr).not.toContain('no active workflow')
   })
+
+  // Phase 91 — a standalone `research` completion with no workflow record is
+  // exempt from the planning-sync gate because it is unattributed by design (the
+  // `syncMissing` line in `runCheckpointComplete`). The D3 advisory rests on the
+  // same fact: there is no ledger the research could have been marked in, so
+  // "nothing was marked" is not news and its advice does not apply. Narrow by the
+  // same contract — the sub must be exactly `research`. TDD: written RED.
+  it('cell 14 — standalone research with no workflow record: exit 0, envelope written, no advisory', async () => {
+    const args = ['checkpoint', 'complete', 'research', '--result', '<promise>COMPLETE</promise>']
+    const research = await runCli(args)
+    expect(research.code).toBe(0)
+    expect(completePhase).toHaveBeenCalledTimes(1)
+    expect(research.stdout).toContain('checkpoint complete: research')
+    expect(research.stderr).not.toContain('no active workflow')
+
+    // Near-misses keep the advisory: the exemption does not match a sub whose
+    // name only contains `research`.
+    vi.mocked(completePhase).mockClear()
+    for (const sub of ['task-research', 'researcher']) {
+      const other = await runCli([
+        'checkpoint',
+        'complete',
+        sub,
+        '--result',
+        '<promise>COMPLETE</promise>',
+      ])
+      expect(other.code).toBe(0)
+      expect(other.stderr).toContain('no active workflow')
+      expect(other.stderr).toContain(`ledger for ${sub}`)
+    }
+    expect(completePhase).toHaveBeenCalledTimes(2)
+  })
 })

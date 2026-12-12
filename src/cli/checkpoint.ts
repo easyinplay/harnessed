@@ -994,7 +994,11 @@ export async function runCheckpointComplete(
   // this call wrote the checkpoint envelope and nothing else. Exit 0 and the
   // envelope stay: standalone research and ledger-free checkpoints depend on
   // them. Without this line `checkpoint complete` reads as a recorded completion.
-  if (before === null) {
+  // Phase 91 — a standalone research completion is the one exception: it has no
+  // ledger by design and is exempt from the planning-sync gate above on the same
+  // terms (the sub must be exactly 'research'), so the advisory and its advice
+  // do not apply to it.
+  if (before === null && sub !== 'research') {
     deps.warn(
       `⚠️ [harnessed] no active workflow for this session: nothing was marked in any ledger for ${sub}; ` +
         'only the checkpoint envelope was written. ' +
