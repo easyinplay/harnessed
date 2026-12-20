@@ -682,6 +682,7 @@ var autoUpdateNotice_exports = {}
 __export(autoUpdateNotice_exports, {
   consumeAutoUpdateNotice: () => consumeAutoUpdateNotice,
   formatAutoUpdateNotice: () => formatAutoUpdateNotice,
+  formatAutoUpdateNoticeSummary: () => formatAutoUpdateNoticeSummary,
   isPrintableAutoUpdateNotice: () => isPrintableAutoUpdateNotice,
   readAutoUpdateNotice: () => readAutoUpdateNotice,
   writeAutoUpdateNotice: () => writeAutoUpdateNotice,
@@ -706,6 +707,21 @@ function formatAutoUpdateNotice(notice) {
   const changelog = notice.changelog.trim()
   if (changelog) lines.push('', changelog)
   lines.push('', t('auto_update.notice.restart', { host }))
+  if (host === 'Codex') {
+    lines.push(t('auto_update.notice.codex_trust'))
+  }
+  return lines.join('\n')
+}
+function formatAutoUpdateNoticeSummary(notice) {
+  const host = notice.restart.trim() || 'Claude Code'
+  const from = notice.from.trim()
+  const lines = []
+  lines.push(
+    from
+      ? t('auto_update.notice.updated_from', { from, to: notice.to })
+      : t('auto_update.notice.updated_to', { to: notice.to }),
+  )
+  lines.push(t('auto_update.notice.restart', { host }))
   if (host === 'Codex') {
     lines.push(t('auto_update.notice.codex_trust'))
   }

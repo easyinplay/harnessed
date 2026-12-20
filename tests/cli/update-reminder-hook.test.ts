@@ -80,9 +80,18 @@ describe('cache-only foreground reminder', () => {
     const before = await readFile(cachePath, 'utf8')
     const hook = harness()
     expect(await hook.run()).toBe(0)
-    expect(hook.write).toHaveBeenCalledExactlyOnceWith(
-      'Harnessed update available: 1.0.0 -> 2.0.0. Run /harnessed-update.\n',
+    expect(hook.write).toHaveBeenCalledTimes(1)
+    const printed = JSON.parse(hook.write.mock.calls[0]?.[0] as string) as {
+      systemMessage: string
+      hookSpecificOutput: { hookEventName: string; additionalContext: string }
+    }
+    expect(printed.systemMessage).toBe(
+      'Harnessed update available: 1.0.0 -> 2.0.0. Run /harnessed-update.',
     )
+    expect(printed.hookSpecificOutput).toEqual({
+      hookEventName: 'SessionStart',
+      additionalContext: 'Harnessed update available: 1.0.0 -> 2.0.0. Run /harnessed-update.',
+    })
     expect(hook.spawn).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
     expect(await readFile(cachePath, 'utf8')).toBe(before)
@@ -155,8 +164,16 @@ describe('cache-only foreground reminder', () => {
     await save({ stale: true, retryAfter: now + 3_600_000 })
     const hook = harness()
     expect(await hook.run()).toBe(0)
-    expect(hook.write).toHaveBeenCalledExactlyOnceWith(
-      'Harnessed update available: 1.0.0 -> 2.0.0 (last known). Run /harnessed-update.\n',
+    expect(hook.write).toHaveBeenCalledTimes(1)
+    const printed = JSON.parse(hook.write.mock.calls[0]?.[0] as string) as {
+      systemMessage: string
+      hookSpecificOutput: { hookEventName: string; additionalContext: string }
+    }
+    expect(printed.systemMessage).toBe(
+      'Harnessed update available: 1.0.0 -> 2.0.0 (last known). Run /harnessed-update.',
+    )
+    expect(printed.hookSpecificOutput.additionalContext).toBe(
+      'Harnessed update available: 1.0.0 -> 2.0.0 (last known). Run /harnessed-update.',
     )
     // The early retry is not due yet, so no worker is spawned.
     expect(hook.spawn).not.toHaveBeenCalled()

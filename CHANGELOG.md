@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The SessionStart update-reminder hook now prints one JSON object with `systemMessage` (shown to the user) and `hookSpecificOutput.additionalContext` (model context) on both Claude Code and Codex; plain stdout was only visible to the model. The user-facing text is a summary of the update notice without the changelog excerpt, while the model-facing text keeps the full notice, and each string stays under the 10,000 character hook cap, head first. The notice is still consumed only after the write succeeds.
 - The update-reminder hook, its background worker and its registration are now inert when harnessed runs from a source checkout: the hook entrypoint and the worker entrypoint return immediately without output, without spawning the worker and without reading or writing the state root, and `harnessed setup`, the base profile refresh and the owned-hook refresh no longer register the hook from a source tree. A checkout reports the unreleased working-tree version and could spawn a worker against a real state root. An npm install and the compiled binary are unchanged.
 
 ## [5.1.2] - 2026-12-20

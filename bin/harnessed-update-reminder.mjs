@@ -649,6 +649,21 @@ function formatAutoUpdateNotice(notice) {
   }
   return lines.join('\n')
 }
+function formatAutoUpdateNoticeSummary(notice) {
+  const host = notice.restart.trim() || 'Claude Code'
+  const from = notice.from.trim()
+  const lines = []
+  lines.push(
+    from
+      ? t('auto_update.notice.updated_from', { from, to: notice.to })
+      : t('auto_update.notice.updated_to', { to: notice.to }),
+  )
+  lines.push(t('auto_update.notice.restart', { host }))
+  if (host === 'Codex') {
+    lines.push(t('auto_update.notice.codex_trust'))
+  }
+  return lines.join('\n')
+}
 function consumeAutoUpdateNotice(statusPath, now) {
   const status = readAutoUpdateStatus(statusPath)
   const notice = status?.notice
@@ -864,6 +879,10 @@ init_autoUpdateNotice()
 init_autoUpdateStatus()
 init_updateReminderCache()
 import childProcess from 'node:child_process'
+var HOOK_OUTPUT_CAP = 9e3
+function capHookOutput(text) {
+  return text.length <= HOOK_OUTPUT_CAP ? text : text.slice(0, HOOK_OUTPUT_CAP)
+}
 async function runUpdateReminderHook(options) {
   try {
     const now = (options.now ?? Date.now)()
@@ -873,42 +892,64 @@ async function runUpdateReminderHook(options) {
         process.stdout.write(text)
       })
     let resumable = false
+    let printableNotice = null
     if (options.statusPath) {
       try {
         const status = readAutoUpdateStatus(options.statusPath)
         const notice = status?.notice ?? null
-        if (notice && isPrintableAutoUpdateNotice(notice)) {
-          write(`${formatAutoUpdateNotice(notice)}
-`)
-          consumeAutoUpdateNotice(options.statusPath, now)
-        }
+        if (notice && isPrintableAutoUpdateNotice(notice)) printableNotice = notice
         resumable = hasResumableAutoUpdateWork(status)
       } catch {}
     }
     const cache2 = readReminderCache(options.cachePath, options.identity, now)
+    const userLines = []
+    const modelLines = []
+    if (printableNotice) {
+      userLines.push(formatAutoUpdateNoticeSummary(printableNotice))
+      modelLines.push(formatAutoUpdateNotice(printableNotice))
+    }
     if (options.enabled && cache2?.state === 'behind') {
+      const known = cache2.stale === true ? ' (last known)' : ''
+      const line = `Harnessed update available: ${cache2.installed} -> ${cache2.latest}${known}. Run /harnessed-update.`
+      userLines.push(line)
+      modelLines.push(line)
+    }
+    if (userLines.length > 0) {
+      let written = false
       try {
-        const known = cache2.stale === true ? ' (last known)' : ''
-        write(
-          `Harnessed update available: ${cache2.installed} -> ${cache2.latest}${known}. Run /harnessed-update.
-`,
-        )
+        const payload = {
+          systemMessage: capHookOutput(userLines.join('\n')),
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: capHookOutput(modelLines.join('\n')),
+          },
+        }
+        write(`${JSON.stringify(payload)}
+`)
+        written = true
       } catch {}
+      if (written && printableNotice && options.statusPath) {
+        try {
+          consumeAutoUpdateNotice(options.statusPath, now)
+        } catch {}
+      }
     }
     if (
       (options.enabled || options.autoUpdate) &&
       (shouldRefreshReminder(cache2, now) || resumable) &&
       !isReminderWorkerActive(options.cachePath, now)
     ) {
-      const spawn = options.spawn ?? childProcess.spawn
-      const child = spawn(options.worker.executable, options.worker.args, {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        shell: false,
-      })
-      child.once('error', () => {})
-      child.unref()
+      try {
+        const spawn = options.spawn ?? childProcess.spawn
+        const child = spawn(options.worker.executable, options.worker.args, {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          shell: false,
+        })
+        child.once('error', () => {})
+        child.unref()
+      } catch {}
     }
   } catch {}
   return 0

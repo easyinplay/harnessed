@@ -71,6 +71,33 @@ export function formatAutoUpdateNotice(notice: AutoUpdateNotice): string {
 }
 
 /**
+ * The user-facing summary of the notice: the version change, the restart hint
+ * and the codex trust hint, WITHOUT the changelog excerpt.
+ *
+ * The SessionStart hook's `systemMessage` is a warning line the user reads in
+ * passing — the excerpt would bury the one fact that matters. The model-facing
+ * `additionalContext` still carries the full notice (`formatAutoUpdateNotice`),
+ * excerpt included.
+ *
+ * Built from the SAME i18n keys as the full formatter, so the two never drift.
+ */
+export function formatAutoUpdateNoticeSummary(notice: AutoUpdateNotice): string {
+  const host = notice.restart.trim() || 'Claude Code'
+  const from = notice.from.trim()
+  const lines: string[] = []
+  lines.push(
+    from
+      ? t('auto_update.notice.updated_from', { from, to: notice.to })
+      : t('auto_update.notice.updated_to', { to: notice.to }),
+  )
+  lines.push(t('auto_update.notice.restart', { host }))
+  if (host === 'Codex') {
+    lines.push(t('auto_update.notice.codex_trust'))
+  }
+  return lines.join('\n')
+}
+
+/**
  * Merge a notice into the status file, keeping every other field.
  *
  * The worker owns `progress` / `lastResult` / `history` and the new binary
