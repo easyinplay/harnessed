@@ -522,7 +522,10 @@ export async function runCheckpointComplete(
   const entry = preLedger.find((e) => e.sub === sub)
   const attempt = entry?.result_attempt
   const rejectResult = (reason: string) => {
-    deps.error(`[harnessed] checkpoint complete BLOCKED: ${sub}: ${reason}`)
+    const dispatchHint = attempt
+      ? ` (current dispatch: attempt ${attempt.id} → ${attempt.result_file})`
+      : ''
+    deps.error(`[harnessed] checkpoint complete BLOCKED: ${sub}: ${reason}${dispatchHint}`)
     deps.exit(1)
   }
   const waitSeconds = opts.wait ?? 0
@@ -598,7 +601,15 @@ export async function runCheckpointComplete(
   // === packageRoot,compiled 下指向解包目录)。
   const { getAssetsRoot } = await import('../platform/assetsRoot.js')
 
-  const result = await checkArtifacts(sub, getAssetsRoot())
+  // Freshness anchor: a declared artifact must have been written for THIS run.
+  // The workflow's started_at is the anchor (same contract as the mandatory
+  // chain's red-evidence-stale); a same-named file left by an earlier run or
+  // task resolves as found but lands in `stale` and joins the blockers below.
+  const result = await checkArtifacts(
+    sub,
+    getAssetsRoot(),
+    before?.started_at ? { notBefore: before.started_at } : {},
+  )
   const { checkPlanningSync } = await import('../checkpoint/evidence.js')
   const syncResult = await checkPlanningSync(process.cwd(), null)
   // Phase 91 — standalone-research exemption (release blocker). The planning-sync
@@ -741,9 +752,18 @@ export async function runCheckpointComplete(
   // that did arrive failed the predicate), and both must land in the same
   // fail-closed list so `--force` keeps ONE meaning — an audited override.
   const waitBlocks = waitTimeoutMessage !== undefined ? [waitTimeoutMessage] : []
+  // Stale artifacts join the same fail-closed blocker set: the file exists, so
+  // it is not in `missing` — but it predates the workflow start, so it is not
+  // THIS run's evidence either. `--force` keeps ONE meaning (audited override).
+  const staleBlocks = (result.stale ?? []).map(
+    (p) =>
+      `stale artifact: ${p} predates the workflow start (${before?.started_at ?? 'unknown'}) — ` +
+      "a same-named file from an earlier run or task does not count as this sub's evidence; write it for THIS run",
+  )
   const allMissing = [
     ...result.missing,
     ...syncMissing,
+    ...staleBlocks,
     ...boundaryBlocks,
     ...claimBlocks,
     ...waitBlocks,

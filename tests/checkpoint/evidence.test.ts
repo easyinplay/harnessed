@@ -281,3 +281,50 @@ describe('checkArtifacts — bare-name multi-base resolution (4.22.1)', () => {
     expect(r.missing).toEqual(['docs/findings.md'])
   })
 })
+
+// Stale-artifact guard. A same-named file that predates the workflow start belongs
+// to an earlier run or task and must not satisfy this sub's evidence guard; the
+// anchor and the 2s tolerance mirror src/checkpoint/tddMandatory.ts (red-evidence-stale).
+describe('checkArtifacts — stale artifacts (notBefore)', () => {
+  it('flags an artifact that predates notBefore beyond the tolerance', async () => {
+    writeLeaf('verify-code-review', [['code-review-report.md']])
+    const abs = writeArtifact('code-review-report.md', 'task 1 report')
+    const past = new Date(Date.now() - 3_600_000)
+    utimesSync(abs, past, past)
+    const r = await checkArtifacts('verify-code-review', root, {
+      notBefore: new Date().toISOString(),
+    })
+    expect(r.status).toBe('verified')
+    expect(r.stale).toEqual([abs])
+  })
+
+  it('does not flag a fresh artifact', async () => {
+    writeLeaf('verify-code-review', [['code-review-report.md']])
+    writeArtifact('code-review-report.md', 'this run')
+    const r = await checkArtifacts('verify-code-review', root, {
+      notBefore: new Date(Date.now() - 60_000).toISOString(),
+    })
+    expect(r.stale).toEqual([])
+  })
+
+  it('tolerates coarse mtime granularity inside the 2s window', async () => {
+    writeLeaf('verify-code-review', [['code-review-report.md']])
+    const abs = writeArtifact('code-review-report.md', 'this run')
+    const now = Date.now()
+    const mtime = new Date(now - 1500)
+    utimesSync(abs, mtime, mtime)
+    const r = await checkArtifacts('verify-code-review', root, {
+      notBefore: new Date(now).toISOString(),
+    })
+    expect(r.stale).toEqual([])
+  })
+
+  it('flags nothing when notBefore is omitted', async () => {
+    writeLeaf('verify-code-review', [['code-review-report.md']])
+    const abs = writeArtifact('code-review-report.md', 'old')
+    const past = new Date(Date.now() - 3_600_000)
+    utimesSync(abs, past, past)
+    const r = await checkArtifacts('verify-code-review', root)
+    expect(r.stale).toEqual([])
+  })
+})

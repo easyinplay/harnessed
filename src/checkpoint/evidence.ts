@@ -31,6 +31,11 @@ export interface CheckArtifactsResult {
   status: 'verified' | 'missing' | 'none_declared'
   found: EvidenceRefType[]
   missing: string[]
+  /** Absolute paths of found artifacts whose mtime predates `opts.notBefore`
+   *  (minus the 2s tolerance) — leftovers of an earlier run or task. Empty when
+   *  no anchor was supplied or nothing is stale. Optional so existing test mocks
+   *  that return `{status, found, missing}` stay type-valid. */
+  stale?: string[]
 }
 
 /** Collect every `artifacts_expected` path declared across all phases of a leaf
@@ -61,30 +66,49 @@ function collectDeclared(parsed: unknown): string[] {
  *  they are stat'd/hashed relative to `process.cwd()`. `found[].path` stores the
  *  ABSOLUTE artifact path so `detectDrift` re-hashes the same file regardless of the
  *  later cwd (complete and drift share one base — no cwd漂移). `missing[]` keeps the
- *  declared relative path (human-readable in the block message). */
+ *  declared relative path (human-readable in the block message).
+ *
+ *  `opts.notBefore` anchors freshness on the workflow start (same contract as
+ *  `evaluateMandatoryRedEvidence`'s red-evidence-stale in tddMandatory.ts): a
+ *  found artifact whose mtime predates the anchor beyond a 2s tolerance is
+ *  still present (status/found unchanged) but its absolute path is also listed
+ *  in `stale` for the caller to block on. A failed stat never marks stale; an
+ *  absent or unparseable anchor leaves `stale` empty. */
 export async function checkArtifacts(
   sub: string,
   packageRoot: string,
+  opts: { notBefore?: string } = {},
 ): Promise<CheckArtifactsResult> {
   const yamlPath = await resolveWorkflowYaml(sub, resolve(packageRoot, 'workflows'))
-  if (!yamlPath) return { status: 'none_declared', found: [], missing: [] }
+  if (!yamlPath) return { status: 'none_declared', found: [], missing: [], stale: [] }
 
   const parsed = parseYaml(await readFile(yamlPath, 'utf8'))
   const declared = collectDeclared(parsed)
-  if (declared.length === 0) return { status: 'none_declared', found: [], missing: [] }
+  if (declared.length === 0) return { status: 'none_declared', found: [], missing: [], stale: [] }
 
+  const notBeforeMs = opts.notBefore !== undefined ? Date.parse(opts.notBefore) : Number.NaN
   const cwd = process.cwd()
   const found: EvidenceRefType[] = []
   const missing: string[] = []
+  const stale: string[] = []
   for (const rel of declared) {
     const abs = await resolveDeclaredArtifact(cwd, rel)
     // Store the ABSOLUTE path so detectDrift re-hashes the same file later (P0-A).
-    if (abs) found.push({ path: abs, sha256: await hashFile(abs) })
-    else missing.push(rel)
+    if (abs) {
+      found.push({ path: abs, sha256: await hashFile(abs) })
+      // 2s tolerance for filesystem mtime granularity (FAT/exFAT round to 2s).
+      // A failed stat never marks stale — staleness needs an observed mtime.
+      const mtime = await stat(abs)
+        .then((s) => s.mtimeMs)
+        .catch(() => null)
+      if (mtime !== null && Number.isFinite(notBeforeMs) && mtime < notBeforeMs - 2000) {
+        stale.push(abs)
+      }
+    } else missing.push(rel)
   }
   // P1-3 three-state honesty: 'verified' when nothing missing; 'missing' when a
   // declared artifact is absent (caller still gates on `missing.length`).
-  return { status: missing.length === 0 ? 'verified' : 'missing', found, missing }
+  return { status: missing.length === 0 ? 'verified' : 'missing', found, missing, stale }
 }
 
 // 4.22.1 — resolve one declared artifact to an absolute path, or null.
@@ -99,10 +123,12 @@ export async function checkArtifacts(
 //      findings.md/knowledge.md where the SKILL told them to, and the guard
 //      stat'd cwd root only)
 //   3. <cwd>/.planning/<dir>/<name>          — pre-4.21.0 legacy layouts
-// Within a scanned base the NEWEST file mtime wins. Known accepted weakness
-// (task_plan D2): an older phase dir's same-named file can satisfy a new
-// sub's guard — evidence semantics are "the artifact was persisted", and
-// newest-mtime preference plus per-phase dirs keep this honest enough.
+// Within a scanned base the NEWEST file mtime wins. Freshness is no longer
+// decided here: the caller anchors it on the workflow start via
+// `checkArtifacts`' `notBefore` (the same contract as red-evidence-stale in
+// src/checkpoint/tddMandatory.ts), so an older phase dir's same-named file
+// resolves here but is then flagged stale for THIS run instead of silently
+// satisfying the new sub's guard.
 // (Line comments, not JSDoc: the path examples would need a "* /" sequence
 // which terminates a block comment — the known biome/JSDoc trap.)
 async function resolveDeclaredArtifact(cwd: string, rel: string): Promise<string | null> {
