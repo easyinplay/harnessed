@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.3] - 2026-12-21
+
 ### Fixed
 
 - The SessionStart update-reminder hook now prints one JSON object with `systemMessage` (shown to the user) and `hookSpecificOutput.additionalContext` (model context) on both Claude Code and Codex; plain stdout was only visible to the model. The user-facing text is a summary of the update notice without the changelog excerpt, while the model-facing text keeps the full notice, and each string stays under the 10,000 character hook cap, head first. The notice is still consumed only after the write succeeds.
