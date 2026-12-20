@@ -7,6 +7,7 @@ import pkg from '../../package.json' with { type: 'json' }
 import { autoUpdateStatusPath } from '../cli/lib/autoUpdateStatus.js'
 import { readUpdateReminderPreferencesFile } from '../cli/lib/updateReminderPreferences.js'
 import { runUpdateReminderHook } from '../cli/updateReminderHookMain.js'
+import { isDevCheckout } from '../platform/devCheckout.js'
 import { canonicalStateRoot } from '../platform/stateRoot.js'
 
 export const UPDATE_REMINDER_OPERATION = 'update-reminder'
@@ -138,6 +139,10 @@ export async function runUpdateReminderEntrypoint(
   options: UpdateReminderEntryOptions = {},
 ): Promise<0> {
   try {
+    // A dev checkout reports the unreleased working-tree version — the whole
+    // reminder chain is inert there, before any runtime resolution, state-root
+    // read or worker spawn. The compiled binary is never a dev checkout.
+    if (isDevCheckout({ compiled: options.compiled })) return 0
     const runtime = resolveUpdateReminderRuntime(options)
     if (!runtime) return 0
     const consents = readConsents(runtime.preferencesPath)
@@ -156,6 +161,9 @@ export async function runUpdateReminderWorkerEntrypoint(
   options: UpdateReminderEntryOptions = {},
 ): Promise<0> {
   try {
+    // Same dev-checkout gate as the hook entrypoint, first: the worker must
+    // never probe a registry or touch the state root from a source tree.
+    if (isDevCheckout({ compiled: options.compiled })) return 0
     const runtime = resolveUpdateReminderRuntime(options)
     if (!runtime) return 0
     const consents = readConsents(runtime.preferencesPath)

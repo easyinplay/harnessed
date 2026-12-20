@@ -403,3 +403,15 @@ describe('refreshOwnedUpdate workflow closure', () => {
     expect(runInstall).not.toHaveBeenCalled()
   })
 })
+
+describe('refreshOwnedUpdate in a source checkout', () => {
+  it.each(['claude', 'codex'] as const)('%s never re-registers the reminder hook', async (host) => {
+    const context = contextFor(host)
+    await mkdir(join(fixture.assets, '.git'), { recursive: true })
+
+    const results = await refreshOwnedUpdate(context)
+
+    expect(results.map((entry) => entry.id)).not.toContain('update-reminder')
+    expect(runInstall).not.toHaveBeenCalled()
+  })
+})

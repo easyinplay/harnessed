@@ -16,6 +16,7 @@ import { runInstall } from '../installers/index.js'
 import type { InstallOpts } from '../installers/lib/types.js'
 import { validateManifestFile } from '../manifest/validate.js'
 import { getAssetsRoot } from '../platform/assetsRoot.js'
+import { isSourceCheckout } from '../platform/devCheckout.js'
 
 interface RawOpts {
   dryRun?: boolean
@@ -33,11 +34,15 @@ async function listBaseManifests(cwd: string): Promise<string[]> {
       for (const f of entries.sort()) if (f.endsWith('.yaml')) out.push(resolve(cwd, d, f))
     } catch {}
   }
-  const reminder = resolve(cwd, 'manifests/cc-hooks/update-reminder.yaml')
-  try {
-    await access(reminder)
-    out.push(reminder)
-  } catch {}
+  // Same dev-checkout exclusion as setup.ts — a source tree never registers
+  // the update-reminder hook.
+  if (!isSourceCheckout(cwd)) {
+    const reminder = resolve(cwd, 'manifests/cc-hooks/update-reminder.yaml')
+    try {
+      await access(reminder)
+      out.push(reminder)
+    } catch {}
+  }
   return out
 }
 

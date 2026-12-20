@@ -278,4 +278,21 @@ describe('setup update reminder defaults and persistent opt-out', () => {
     expect(result.installed).toEqual(['base-tool', 'base-skill', 'update-reminder'])
     expect(await readFile(path, 'utf8')).toBe(text)
   })
+
+  it('a source checkout never registers the reminder hook (setup)', async () => {
+    await mkdir(join(assets, '.git'), { recursive: true })
+    await runSetup('--platform', 'claude')
+    expect(vi.mocked(runStepBInstall).mock.calls[0]?.[0]).toEqual([
+      join(assets, 'manifests', 'tools', 'base-tool.yaml'),
+      join(assets, 'manifests', 'skill-packs', 'base-skill.yaml'),
+    ])
+  })
+
+  it('a source checkout never registers the reminder hook (base profile)', async () => {
+    await mkdir(join(assets, '.git'), { recursive: true })
+    const result = await installBaseProfile(installOpts)
+    expect(result.failed).toEqual([])
+    expect(result.installed).toEqual(['base-tool', 'base-skill'])
+    expect(result.alreadyInstalled).toEqual([])
+  })
 })

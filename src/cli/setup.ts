@@ -21,6 +21,7 @@ import { resolveUpdateReminderRuntime } from '../compile/updateReminderEntrypoin
 import { getLocale, t } from '../i18n/index.js'
 import { getBackupRoot } from '../installers/lib/backup.js'
 import { getAssetsRoot } from '../platform/assetsRoot.js'
+import { isSourceCheckout } from '../platform/devCheckout.js'
 import {
   captureHostInstallContext,
   type HostInstallContext,
@@ -121,7 +122,11 @@ async function listBaseManifests(pkgRoot: string, updateReminder: boolean): Prom
       for (const f of entries.sort()) if (f.endsWith('.yaml')) out.push(resolve(pkgRoot, d, f))
     } catch {}
   }
-  if (updateReminder) {
+  // A dev checkout never registers the reminder hook: it would report the
+  // unreleased working-tree version (the entrypoint refuses to act, but the
+  // registration must not be written either). Base tools/skill-packs are
+  // unaffected — they carry no version-reporting chain.
+  if (updateReminder && !isSourceCheckout(pkgRoot)) {
     const reminder = resolve(pkgRoot, 'manifests/cc-hooks/update-reminder.yaml')
     try {
       await access(reminder)

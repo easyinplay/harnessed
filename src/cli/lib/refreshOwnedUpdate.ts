@@ -8,6 +8,7 @@ import { isAlreadyInstalled } from '../../installers/lib/idempotent.js'
 import type { InstallOpts, Manifest } from '../../installers/lib/types.js'
 import { validateManifestFile } from '../../manifest/validate.js'
 import { getAssetsRoot } from '../../platform/assetsRoot.js'
+import { isSourceCheckout } from '../../platform/devCheckout.js'
 import type { HostInstallContext } from '../../platform/hostInstallContext.js'
 import { loadRolePrompts } from '../../workflow/rolePrompts.js'
 import { scanWorkflowsNested } from '../../workflow/scan-nested.js'
@@ -202,7 +203,13 @@ export async function refreshOwnedUpdate(
     codexHookTrust: 'deny',
   }
   for (const [directory, name] of OWNED_HOOKS) {
-    if (name === 'update-reminder' && !(await reminderEnabled(context))) continue
+    // A source checkout never re-registers the reminder hook — same gate as
+    // setup/install-base; the other owned hooks carry no version chain.
+    if (
+      name === 'update-reminder' &&
+      (isSourceCheckout(assets) || !(await reminderEnabled(context)))
+    )
+      continue
     const path = join(assets, 'manifests', directory, `${name}.yaml`)
     try {
       let source: string

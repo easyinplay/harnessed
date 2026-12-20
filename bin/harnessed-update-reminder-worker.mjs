@@ -854,17 +854,58 @@ var init_updateReminderCache = __esm({
   },
 })
 
+// src/platform/devCheckout.ts
+import { existsSync, readFileSync as readFileSync3 } from 'node:fs'
+import { dirname as dirname3, join as join3 } from 'node:path'
+import { fileURLToPath as fileURLToPath2 } from 'node:url'
+function isSourceCheckout(root, exists = existsSync) {
+  try {
+    return exists(join3(root, '.git')) === true
+  } catch {
+    return false
+  }
+}
+function findOwningPackageRoot(startDir) {
+  let current = startDir
+  for (let depth = 0; depth < 5; depth += 1) {
+    try {
+      const document = JSON.parse(readFileSync3(join3(current, 'package.json'), 'utf8'))
+      if (typeof document === 'object' && document !== null && document.name === 'harnessed')
+        return current
+    } catch {}
+    const parent = dirname3(current)
+    if (parent === current) break
+    current = parent
+  }
+  return null
+}
+function isDevCheckout(options = {}) {
+  if (options.compiled === true) return false
+  try {
+    const startDir = options.startDir ?? dirname3(fileURLToPath2(import.meta.url))
+    const root = findOwningPackageRoot(startDir)
+    return root !== null && isSourceCheckout(root)
+  } catch {
+    return false
+  }
+}
+var init_devCheckout = __esm({
+  'src/platform/devCheckout.ts'() {
+    'use strict'
+  },
+})
+
 // src/platform/stateRoot.ts
 import { homedir } from 'node:os'
-import { join as join3, resolve as resolve2 } from 'node:path'
+import { join as join4, resolve as resolve2 } from 'node:path'
 function canonicalStateRoot(hostId) {
   const override = process.env.HARNESSED_ROOT_OVERRIDE?.trim()
   if (override) return resolve2(override)
   const nativeHome =
     hostId === 'codex'
-      ? process.env.CODEX_HOME?.trim() || join3(homedir(), '.codex')
-      : process.env.CLAUDE_CONFIG_DIR?.trim() || join3(homedir(), '.claude')
-  return resolve2(join3(nativeHome, 'harnessed'))
+      ? process.env.CODEX_HOME?.trim() || join4(homedir(), '.codex')
+      : process.env.CLAUDE_CONFIG_DIR?.trim() || join4(homedir(), '.claude')
+  return resolve2(join4(nativeHome, 'harnessed'))
 }
 var init_stateRoot = __esm({
   'src/platform/stateRoot.ts'() {
@@ -2491,7 +2532,7 @@ import {
   rmSync as rmSync2,
   writeFileSync as writeFileSync2,
 } from 'node:fs'
-import { dirname as dirname3 } from 'node:path'
+import { dirname as dirname4 } from 'node:path'
 function isAutoUpdateConsentGranted(consent) {
   return consent.schemaVersion === 1 && consent.autoUpdate === true
 }
@@ -2522,7 +2563,7 @@ function disableAutoUpdateConsent(path) {
   const { document } = readUpdateReminderPreferencesFile(path)
   const next = document ? { ...document } : { schemaVersion: 1, enabled: true }
   next.autoUpdate = false
-  mkdirSync2(dirname3(path), { recursive: true })
+  mkdirSync2(dirname4(path), { recursive: true })
   const temporary = `${path}.${process.pid}.tmp`
   try {
     writeFileSync2(
@@ -2752,22 +2793,22 @@ var init_packagePath = __esm({
 })
 
 // src/platform/platform.ts
-import { existsSync, readFileSync as readFileSync3 } from 'node:fs'
+import { existsSync as existsSync2, readFileSync as readFileSync4 } from 'node:fs'
 import { homedir as homedir2 } from 'node:os'
-import { join as join4 } from 'node:path'
+import { join as join5 } from 'node:path'
 function claudeDescriptor(home = homedir2()) {
-  const claudeHome = join4(home, '.claude')
+  const claudeHome = join5(home, '.claude')
   return {
     id: 'claude',
     homeDir: claudeHome,
-    stateRoot: join4(claudeHome, 'harnessed'),
-    settingsPath: join4(claudeHome, 'settings.json'),
-    skillsDir: join4(claudeHome, 'skills'),
-    commandsDir: join4(claudeHome, 'commands'),
-    pluginsRegistry: join4(claudeHome, 'plugins', 'installed_plugins.json'),
+    stateRoot: join5(claudeHome, 'harnessed'),
+    settingsPath: join5(claudeHome, 'settings.json'),
+    skillsDir: join5(claudeHome, 'skills'),
+    commandsDir: join5(claudeHome, 'commands'),
+    pluginsRegistry: join5(claudeHome, 'plugins', 'installed_plugins.json'),
     // mcpConfigPath is a SIBLING of `.claude` (`<home>/.claude.json`), based on
     // the same home base — not a child of homeDir.
-    mcpConfigPath: join4(home, '.claude.json'),
+    mcpConfigPath: join5(home, '.claude.json'),
     // claude writes its env keys into JSON settings.json (capability present).
     supportsEnvKeyWrite: true,
     // Claude Code exposes the active session id to Bash-invoked CLI + hooks.
@@ -2775,16 +2816,16 @@ function claudeDescriptor(home = homedir2()) {
   }
 }
 function codexDescriptor(home = homedir2()) {
-  const codexHome = join4(home, '.codex')
-  const configToml = join4(codexHome, 'config.toml')
+  const codexHome = join5(home, '.codex')
+  const configToml = join5(codexHome, 'config.toml')
   return {
     id: 'codex',
     homeDir: codexHome,
-    stateRoot: join4(codexHome, 'harnessed'),
+    stateRoot: join5(codexHome, 'harnessed'),
     settingsPath: null,
     // SHARED convention dir, NOT <homeDir>/skills.
-    skillsDir: join4(home, '.agents', 'skills'),
-    commandsDir: join4(codexHome, 'prompts'),
+    skillsDir: join5(home, '.agents', 'skills'),
+    commandsDir: join5(codexHome, 'prompts'),
     pluginsRegistry: null,
     mcpConfigPath: configToml,
     supportsEnvKeyWrite: false,
@@ -2810,19 +2851,19 @@ function descriptorForConfiguredHome(id, home = homedir2()) {
     return {
       ...descriptor,
       homeDir: nativeHome,
-      stateRoot: join4(nativeHome, 'harnessed'),
-      commandsDir: join4(nativeHome, 'prompts'),
-      mcpConfigPath: join4(nativeHome, 'config.toml'),
+      stateRoot: join5(nativeHome, 'harnessed'),
+      commandsDir: join5(nativeHome, 'prompts'),
+      mcpConfigPath: join5(nativeHome, 'config.toml'),
     }
   }
   return {
     ...descriptor,
     homeDir: nativeHome,
-    stateRoot: join4(nativeHome, 'harnessed'),
-    settingsPath: join4(nativeHome, 'settings.json'),
-    skillsDir: join4(nativeHome, 'skills'),
-    commandsDir: join4(nativeHome, 'commands'),
-    pluginsRegistry: join4(nativeHome, 'plugins', 'installed_plugins.json'),
+    stateRoot: join5(nativeHome, 'harnessed'),
+    settingsPath: join5(nativeHome, 'settings.json'),
+    skillsDir: join5(nativeHome, 'skills'),
+    commandsDir: join5(nativeHome, 'commands'),
+    pluginsRegistry: join5(nativeHome, 'plugins', 'installed_plugins.json'),
   }
 }
 function detectPlatform(home = homedir2()) {
@@ -2882,23 +2923,23 @@ function resolveHostWithReason(home = homedir2()) {
   }
   if (inClaude && inCodex) skipped.push({ kind: 'host-session-env-ambiguous' })
   for (const pinRoot of [codex.stateRoot, base.stateRoot]) {
-    const pinPath = join4(pinRoot, '.platform')
+    const pinPath = join5(pinRoot, '.platform')
     try {
-      const value = readFileSync3(pinPath, 'utf8').trim()
+      const value = readFileSync4(pinPath, 'utf8').trim()
       const d = isHostId(value) ? descriptorForConfiguredHome(value, home) : void 0
       if (d) return { descriptor: d, reason: { kind: 'platform-pin', pinPath, value }, skipped }
       skipped.push({ kind: 'platform-pin-unknown', pinPath, value })
     } catch {}
   }
   try {
-    if (existsSync(base.homeDir)) {
+    if (existsSync2(base.homeDir)) {
       return {
         descriptor: base,
         reason: { kind: 'directory-probe', probedDir: base.homeDir },
         skipped,
       }
     }
-    if (existsSync(codex.homeDir)) {
+    if (existsSync2(codex.homeDir)) {
       return {
         descriptor: codex,
         reason: { kind: 'directory-probe', probedDir: codex.homeDir },
@@ -3159,11 +3200,11 @@ var init_killTree = __esm({
 
 // src/installers/lib/winSpawn.ts
 import { win32 } from 'node:path'
-var extname, join5
+var extname, join6
 var init_winSpawn = __esm({
   'src/installers/lib/winSpawn.ts'() {
     'use strict'
-    ;({ extname, join: join5 } = win32)
+    ;({ extname, join: join6 } = win32)
   },
 })
 
@@ -3280,7 +3321,7 @@ import {
   readFile,
   stat,
 } from 'node:fs/promises'
-import { basename, dirname as dirname4, join as join6 } from 'node:path'
+import { basename, dirname as dirname5, join as join7 } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 function assetNameFor(platform, arch) {
@@ -3312,11 +3353,11 @@ async function runBinarySelfUpdate(deps, opts) {
     return { status: 'refused', reason: 'binary lives under node_modules (npm-managed)' }
   }
   const asset = assetNameFor(deps.platform, deps.arch)
-  const execDir = dirname4(deps.execPath)
+  const execDir = dirname5(deps.execPath)
   const execBase = basename(deps.execPath)
   const ext = deps.platform === 'win32' ? '.exe' : ''
-  const tempPath = join6(execDir, `.harnessed-update-${deps.pid}${ext}`)
-  const bakPath = join6(execDir, `${execBase}.bak-${deps.currentVersion}`)
+  const tempPath = join7(execDir, `.harnessed-update-${deps.pid}${ext}`)
+  const bakPath = join7(execDir, `${execBase}.bak-${deps.currentVersion}`)
   let targetVersion = null
   let assetUrl = null
   let shaUrl = null
@@ -3327,8 +3368,8 @@ async function runBinarySelfUpdate(deps, opts) {
   let sourceAsset = null
   let sourceSha = null
   if (deps.sourceDir) {
-    sourceAsset = join6(deps.sourceDir, asset)
-    sourceSha = join6(deps.sourceDir, `${asset}.sha256`)
+    sourceAsset = join7(deps.sourceDir, asset)
+    sourceSha = join7(deps.sourceDir, `${asset}.sha256`)
     if (opts.check) {
       try {
         const version = (await deps.smoke(sourceAsset)).trim()
@@ -3386,11 +3427,11 @@ async function runBinarySelfUpdate(deps, opts) {
   }
   const partPath = deps.sourceDir
     ? null
-    : join6(execDir, `.harnessed-update-${targetVersion ?? 'unknown'}.part`)
+    : join7(execDir, `.harnessed-update-${targetVersion ?? 'unknown'}.part`)
   const verifyPath = partPath ?? tempPath
   const stagingPath = deps.sourceDir
     ? tempPath
-    : join6(execDir, `.harnessed-update-${targetVersion ?? 'unknown'}${ext}`)
+    : join7(execDir, `.harnessed-update-${targetVersion ?? 'unknown'}${ext}`)
   if (opts.dryRun) {
     const backupDir2 = 'bin-backup/<oldver>/ under the harnessed state root'
     const steps = [
@@ -3517,9 +3558,9 @@ async function runBinarySelfUpdate(deps, opts) {
   let backupDir = null
   let copied = false
   try {
-    const dir = join6(deps.stateRoot(), 'bin-backup', deps.currentVersion)
+    const dir = join7(deps.stateRoot(), 'bin-backup', deps.currentVersion)
     await mkdir(dir, { recursive: true })
-    await copyFile(bakPath, join6(dir, asset))
+    await copyFile(bakPath, join7(dir, asset))
     backupDir = dir
     copied = true
   } catch (e) {
@@ -3562,7 +3603,7 @@ async function runBinaryRollback(deps, opts) {
     return { status: 'refused', reason: 'binary lives under node_modules (npm-managed)' }
   }
   const asset = assetNameFor(deps.platform, deps.arch)
-  const backupsRoot = join6(deps.stateRoot(), 'bin-backup')
+  const backupsRoot = join7(deps.stateRoot(), 'bin-backup')
   const execBase = basename(deps.execPath)
   const banked = /* @__PURE__ */ new Map()
   try {
@@ -3570,7 +3611,7 @@ async function runBinaryRollback(deps, opts) {
     for (const e of entries) {
       if (!e.isDirectory()) continue
       for (const name of asset === execBase ? [asset] : [asset, execBase]) {
-        const has = await access(join6(backupsRoot, e.name, name)).then(
+        const has = await access(join7(backupsRoot, e.name, name)).then(
           () => true,
           () => false,
         )
@@ -3600,11 +3641,11 @@ async function runBinaryRollback(deps, opts) {
   } else {
     target = versions.reduce((a, b) => (compareVersions(a, b) === 'behind' ? b : a))
   }
-  const backupBin = join6(backupsRoot, target, banked.get(target) ?? asset)
-  const execDir = dirname4(deps.execPath)
+  const backupBin = join7(backupsRoot, target, banked.get(target) ?? asset)
+  const execDir = dirname5(deps.execPath)
   const ext = deps.platform === 'win32' ? '.exe' : ''
-  const tempPath = join6(execDir, `.harnessed-rollback-${deps.pid}${ext}`)
-  const bakPath = join6(execDir, `${execBase}.bak-${deps.currentVersion}`)
+  const tempPath = join7(execDir, `.harnessed-rollback-${deps.pid}${ext}`)
+  const bakPath = join7(execDir, `${execBase}.bak-${deps.currentVersion}`)
   try {
     await fsCopyFile(backupBin, tempPath)
     if (deps.platform !== 'win32') await chmod(tempPath, 493)
@@ -3646,9 +3687,9 @@ async function runBinaryRollback(deps, opts) {
   }
   let copied = false
   try {
-    const dir = join6(backupsRoot, deps.currentVersion)
+    const dir = join7(backupsRoot, deps.currentVersion)
     await mkdir(dir, { recursive: true })
-    await copyFile(bakPath, join6(dir, asset))
+    await copyFile(bakPath, join7(dir, asset))
     copied = true
   } catch (e) {
     deps.log(`warning: could not bank the replaced binary (${e.message}) \u2014 keeping ${bakPath}`)
@@ -3991,7 +4032,7 @@ function realSelfUpdateDeps(context, net = {}) {
 async function execDirWritable(execPath) {
   try {
     await access(
-      dirname4(execPath),
+      dirname5(execPath),
       2,
       /* W_OK */
     )
@@ -4056,7 +4097,7 @@ import {
   fsyncSync,
   mkdirSync as mkdirSync3,
   openSync as openSync2,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync5,
   realpathSync,
   renameSync as renameSync3,
   statSync,
@@ -4065,8 +4106,8 @@ import {
 } from 'node:fs'
 import {
   basename as basename2,
-  dirname as dirname5,
-  join as join7,
+  dirname as dirname6,
+  join as join8,
   resolve as resolve3,
 } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -4077,15 +4118,15 @@ function normalizeTarget(target) {
     try {
       let canonical = resolve3(realpathSync.native(candidate), ...missing)
       if (/\.(?:[cm]?js|ts)$/.test(canonical)) {
-        for (let directory = dirname5(canonical); ; ) {
+        for (let directory = dirname6(canonical); ; ) {
           try {
-            const manifest = JSON.parse(readFileSync4(join7(directory, 'package.json'), 'utf8'))
+            const manifest = JSON.parse(readFileSync5(join8(directory, 'package.json'), 'utf8'))
             if (manifest.name === 'harnessed') canonical = directory
             break
           } catch (error) {
             if (error.code !== 'ENOENT') throw error
           }
-          const parent = dirname5(directory)
+          const parent = dirname6(directory)
           if (parent === directory) break
           directory = parent
         }
@@ -4094,7 +4135,7 @@ function normalizeTarget(target) {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
       missing.unshift(basename2(candidate))
-      const parent = dirname5(candidate)
+      const parent = dirname6(candidate)
       if (parent === candidate) throw error
       candidate = parent
     }
@@ -4108,7 +4149,7 @@ function pathsFor(target) {
   return { anchor, path: `${anchor}.json` }
 }
 function ensureAnchor(anchor) {
-  mkdirSync3(dirname5(anchor), { recursive: true })
+  mkdirSync3(dirname6(anchor), { recursive: true })
   const descriptor = openSync2(anchor, 'a', 384)
   closeSync2(descriptor)
 }
@@ -4141,7 +4182,7 @@ function sameSecret(left, right) {
 function readLockRecord(path) {
   try {
     if (statSync(path).size > MAX_LOCK_BYTES) return null
-    const value = JSON.parse(readFileSync4(path, 'utf8'))
+    const value = JSON.parse(readFileSync5(path, 'utf8'))
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     if (
       value.protocolVersion !== UPDATE_LOCK_PROTOCOL_VERSION ||
@@ -4442,7 +4483,7 @@ __export(updateReminderWorkerMain_exports, {
 import { randomUUID } from 'node:crypto'
 import { realpathSync as realpathSync2, statSync as statSync2 } from 'node:fs'
 import asyncFs from 'node:fs/promises'
-import { dirname as dirname6, join as join8 } from 'node:path'
+import { dirname as dirname7, join as join9 } from 'node:path'
 function autoUpdateChannel(channel) {
   if (channel === 'binary' || channel === 'npm' || channel === 'bun' || channel === 'node') {
     return channel
@@ -4455,7 +4496,7 @@ function probeFailure(reason, channel) {
 }
 function resumeFragmentBytes(execPath, version) {
   try {
-    return statSync2(join8(dirname6(execPath), `.harnessed-update-${version}.part`)).size
+    return statSync2(join9(dirname7(execPath), `.harnessed-update-${version}.part`)).size
   } catch {
     return 0
   }
@@ -4479,7 +4520,7 @@ async function runAutomaticUpdate(options, targetVersion) {
     Promise.resolve().then(() => (init_updateLock(), updateLock_exports)),
   ])
   const context = captureHostInstallContext2({ hostId: options.identity.host })
-  const stateRoot = options.stateRoot ?? dirname6(options.cachePath)
+  const stateRoot = options.stateRoot ?? dirname7(options.cachePath)
   const statusPath = autoUpdateStatusPath(stateRoot)
   const deps = {
     readPreferences: () => readAutoUpdateConsent(preferencesPath),
@@ -4534,7 +4575,7 @@ async function runUpdateReminderWorker(options) {
   try {
     const now = options.now ?? Date.now
     if (!isReminderVersion(options.installed)) return 0
-    await asyncFs.mkdir(dirname6(options.cachePath), { recursive: true })
+    await asyncFs.mkdir(dirname7(options.cachePath), { recursive: true })
     release = await import_proper_lockfile2.default.lock(options.cachePath, {
       realpath: false,
       retries: 0,
@@ -4793,8 +4834,8 @@ init_package()
 init_autoUpdateStatus()
 init_updateReminderPreferences()
 import { homedir as homedir4 } from 'node:os'
-import { dirname as dirname7, isAbsolute, join as join9, resolve as resolve4 } from 'node:path'
-import { fileURLToPath as fileURLToPath2 } from 'node:url'
+import { dirname as dirname8, isAbsolute, join as join10, resolve as resolve4 } from 'node:path'
+import { fileURLToPath as fileURLToPath3 } from 'node:url'
 
 // src/cli/updateReminderHookMain.ts
 init_autoUpdateNotice()
@@ -4802,6 +4843,7 @@ init_autoUpdateStatus()
 init_updateReminderCache()
 
 // src/compile/updateReminderEntrypoint.ts
+init_devCheckout()
 init_stateRoot()
 var UPDATE_REMINDER_OPERATION = 'update-reminder'
 var UPDATE_REMINDER_WORKER_OPERATION = 'update-reminder-worker'
@@ -4836,7 +4878,7 @@ function resolveUpdateReminderRuntime(options = {}) {
   }
   const nativeHome = resolve4(
     (host === 'codex' ? process.env.CODEX_HOME?.trim() : process.env.CLAUDE_CONFIG_DIR) ||
-      join9(homedir4(), host === 'codex' ? '.codex' : '.claude'),
+      join10(homedir4(), host === 'codex' ? '.codex' : '.claude'),
   )
   const stateRoot = explicitStateRoot ?? canonicalStateRoot(host)
   const channel = options.compiled ? 'binary' : process.versions.bun ? 'bun' : 'npm'
@@ -4854,8 +4896,8 @@ function resolveUpdateReminderRuntime(options = {}) {
   return {
     stateRoot,
     nativeHome,
-    cachePath: join9(stateRoot, `update-reminder-${host}.json`),
-    preferencesPath: join9(stateRoot, UPDATE_REMINDER_PREFERENCES_FILE),
+    cachePath: join10(stateRoot, `update-reminder-${host}.json`),
+    preferencesPath: join10(stateRoot, UPDATE_REMINDER_PREFERENCES_FILE),
     // The auto-update status file of THIS host — the hook reads the pending
     // update notice from it, the worker writes the run state into it.
     statusPath: autoUpdateStatusPath(stateRoot),
@@ -4872,8 +4914,8 @@ function resolveUpdateReminderRuntime(options = {}) {
       args: [
         options.compiled
           ? UPDATE_REMINDER_WORKER_OPERATION
-          : join9(
-              dirname7(fileURLToPath2(import.meta.url)),
+          : join10(
+              dirname8(fileURLToPath3(import.meta.url)),
               'harnessed-update-reminder-worker.mjs',
             ),
         '--platform',
@@ -4895,6 +4937,7 @@ function anyConsent(consents) {
 }
 async function runUpdateReminderWorkerEntrypoint(options = {}) {
   try {
+    if (isDevCheckout({ compiled: options.compiled })) return 0
     const runtime = resolveUpdateReminderRuntime(options)
     if (!runtime) return 0
     const consents = readConsents(runtime.preferencesPath)

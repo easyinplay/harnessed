@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The update-reminder hook, its background worker and its registration are now inert when harnessed runs from a source checkout: the hook entrypoint and the worker entrypoint return immediately without output, without spawning the worker and without reading or writing the state root, and `harnessed setup`, the base profile refresh and the owned-hook refresh no longer register the hook from a source tree. A checkout reports the unreleased working-tree version and could spawn a worker against a real state root. An npm install and the compiled binary are unchanged.
+
 ## [5.1.2] - 2026-12-20
 
 ### Changed

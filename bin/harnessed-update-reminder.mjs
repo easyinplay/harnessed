@@ -790,17 +790,58 @@ var init_updateReminderCache = __esm({
   },
 })
 
+// src/platform/devCheckout.ts
+import { existsSync, readFileSync as readFileSync3 } from 'node:fs'
+import { dirname as dirname3, join as join3 } from 'node:path'
+import { fileURLToPath as fileURLToPath2 } from 'node:url'
+function isSourceCheckout(root, exists = existsSync) {
+  try {
+    return exists(join3(root, '.git')) === true
+  } catch {
+    return false
+  }
+}
+function findOwningPackageRoot(startDir) {
+  let current = startDir
+  for (let depth = 0; depth < 5; depth += 1) {
+    try {
+      const document = JSON.parse(readFileSync3(join3(current, 'package.json'), 'utf8'))
+      if (typeof document === 'object' && document !== null && document.name === 'harnessed')
+        return current
+    } catch {}
+    const parent = dirname3(current)
+    if (parent === current) break
+    current = parent
+  }
+  return null
+}
+function isDevCheckout(options = {}) {
+  if (options.compiled === true) return false
+  try {
+    const startDir = options.startDir ?? dirname3(fileURLToPath2(import.meta.url))
+    const root = findOwningPackageRoot(startDir)
+    return root !== null && isSourceCheckout(root)
+  } catch {
+    return false
+  }
+}
+var init_devCheckout = __esm({
+  'src/platform/devCheckout.ts'() {
+    'use strict'
+  },
+})
+
 // src/platform/stateRoot.ts
 import { homedir } from 'node:os'
-import { join as join3, resolve as resolve2 } from 'node:path'
+import { join as join4, resolve as resolve2 } from 'node:path'
 function canonicalStateRoot(hostId) {
   const override = process.env.HARNESSED_ROOT_OVERRIDE?.trim()
   if (override) return resolve2(override)
   const nativeHome =
     hostId === 'codex'
-      ? process.env.CODEX_HOME?.trim() || join3(homedir(), '.codex')
-      : process.env.CLAUDE_CONFIG_DIR?.trim() || join3(homedir(), '.claude')
-  return resolve2(join3(nativeHome, 'harnessed'))
+      ? process.env.CODEX_HOME?.trim() || join4(homedir(), '.codex')
+      : process.env.CLAUDE_CONFIG_DIR?.trim() || join4(homedir(), '.claude')
+  return resolve2(join4(nativeHome, 'harnessed'))
 }
 var init_stateRoot = __esm({
   'src/platform/stateRoot.ts'() {
@@ -815,8 +856,8 @@ init_updateReminderPreferences()
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir as homedir2 } from 'node:os'
-import { dirname as dirname3, isAbsolute, join as join4, resolve as resolve3 } from 'node:path'
-import { fileURLToPath as fileURLToPath2 } from 'node:url'
+import { dirname as dirname4, isAbsolute, join as join5, resolve as resolve3 } from 'node:path'
+import { fileURLToPath as fileURLToPath3 } from 'node:url'
 
 // src/cli/updateReminderHookMain.ts
 init_autoUpdateNotice()
@@ -874,6 +915,7 @@ async function runUpdateReminderHook(options) {
 }
 
 // src/compile/updateReminderEntrypoint.ts
+init_devCheckout()
 init_stateRoot()
 var UPDATE_REMINDER_OPERATION = 'update-reminder'
 var UPDATE_REMINDER_WORKER_OPERATION = 'update-reminder-worker'
@@ -908,7 +950,7 @@ function resolveUpdateReminderRuntime(options = {}) {
   }
   const nativeHome = resolve3(
     (host === 'codex' ? process.env.CODEX_HOME?.trim() : process.env.CLAUDE_CONFIG_DIR) ||
-      join4(homedir2(), host === 'codex' ? '.codex' : '.claude'),
+      join5(homedir2(), host === 'codex' ? '.codex' : '.claude'),
   )
   const stateRoot = explicitStateRoot ?? canonicalStateRoot(host)
   const channel = options.compiled ? 'binary' : process.versions.bun ? 'bun' : 'npm'
@@ -926,8 +968,8 @@ function resolveUpdateReminderRuntime(options = {}) {
   return {
     stateRoot,
     nativeHome,
-    cachePath: join4(stateRoot, `update-reminder-${host}.json`),
-    preferencesPath: join4(stateRoot, UPDATE_REMINDER_PREFERENCES_FILE),
+    cachePath: join5(stateRoot, `update-reminder-${host}.json`),
+    preferencesPath: join5(stateRoot, UPDATE_REMINDER_PREFERENCES_FILE),
     // The auto-update status file of THIS host — the hook reads the pending
     // update notice from it, the worker writes the run state into it.
     statusPath: autoUpdateStatusPath(stateRoot),
@@ -944,8 +986,8 @@ function resolveUpdateReminderRuntime(options = {}) {
       args: [
         options.compiled
           ? UPDATE_REMINDER_WORKER_OPERATION
-          : join4(
-              dirname3(fileURLToPath2(import.meta.url)),
+          : join5(
+              dirname4(fileURLToPath3(import.meta.url)),
               'harnessed-update-reminder-worker.mjs',
             ),
         '--platform',
@@ -967,6 +1009,7 @@ function anyConsent(consents) {
 }
 async function runUpdateReminderEntrypoint(options = {}) {
   try {
+    if (isDevCheckout({ compiled: options.compiled })) return 0
     const runtime = resolveUpdateReminderRuntime(options)
     if (!runtime) return 0
     const consents = readConsents(runtime.preferencesPath)
